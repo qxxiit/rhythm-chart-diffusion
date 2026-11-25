@@ -3,9 +3,14 @@ the target SRs, as an .osz to play.
 
     python scripts/generate_system.py --osz "inputs/arcade/123 Artist - Title.osz" --sr 2.5 3.5 4.5
     python scripts/generate_system.py --audio song.mp3 --timing timed.osu --sr 3.5
+    python scripts/generate_system.py --audio song.mp3 --bpm 174 --offset 1234
+    python scripts/generate_system.py --audio song.mp3       # the tempo guessed from the audio
 
 --osz takes the audio and the red lines of a beatmap set (any mode, any keys: its charts are
-not used); --audio with --timing an .osu whose red lines to use. The two stages of
+not used); --audio with --timing an .osu whose red lines to use, with --bpm and --offset (ms of
+the first downbeat) one tempo, or alone one constant tempo guessed from the audio
+(scripts/generate.py's estimate_timing, printed: a guess that fails on tempo changes and can
+pick half or double time; check it in the osu! editor and pass --bpm / --offset). The two stages of
 scripts/system.sh as evaluate.py runs them on a cached song: the draw, every window drawn 4
 times and the one the choosing judge (sel_holds) finds most human kept, then the passes. Their
 options are read with evaluate.py's own parser from the flags below, so every default is
@@ -33,7 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import numpy as np
 
 from scripts import evaluate
-from scripts.generate import model_input, red_lines, safe, song_range
+from scripts.generate import estimate_timing, model_input, red_lines, safe, song_range
 from src.data import chartstats
 from src.data.audio import SAMPLE_RATE, load_osu
 from src.data.chart_parser import _kv, _split_sections
@@ -69,6 +74,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("--osz", type=Path, default=None, help="a beatmap set: its audio and timing")
     ap.add_argument("--audio", type=Path, default=None)
     ap.add_argument("--timing", type=Path, default=None, help="with --audio: .osu of the red lines")
+    ap.add_argument("--bpm", type=float, default=None, help="with --audio: one tempo")
+    ap.add_argument("--offset", type=float, default=None,
+                    help="with --bpm: ms of the first downbeat (osu!'s red line)")
     ap.add_argument("--sr", type=float, nargs="+", default=[2.5, 3.5, 4.5])
     ap.add_argument("--ckpt", type=Path, default=Path("outputs/full-v4/best.pt"))
     ap.add_argument("--judge", type=Path, default=Path("outputs/judge/sel_holds"),
@@ -169,10 +177,20 @@ def sample_stats(table: dict, sr: float, max_ln: float, seed: int, i: int,
 def main(argv: list[str] | None = None) -> int:
     a = parse_args(argv)
     if (a.osz is None) == (a.audio is None):
-        print("give --osz, or --audio with --timing", file=sys.stderr)
+        print("give --osz, or --audio (with --timing, or --bpm and --offset, or alone)",
+              file=sys.stderr)
         return 2
-    if a.audio is not None and a.timing is None:
-        print("--audio needs --timing (an .osu with the red lines)", file=sys.stderr)
+    if a.osz is not None and (a.timing or a.bpm is not None or a.offset is not None):
+        print("--osz has its own timing: no --timing, --bpm or --offset", file=sys.stderr)
+        return 2
+    if a.timing is not None and (a.bpm is not None or a.offset is not None):
+        print("give --timing or --bpm/--offset, not both", file=sys.stderr)
+        return 2
+    if (a.bpm is None) != (a.offset is None):
+        print("give both --bpm and --offset", file=sys.stderr)
+        return 2
+    if a.bpm is not None and a.bpm <= 0:
+        print("--bpm must be positive", file=sys.stderr)
         return 2
     d, p = system_options(a.ckpt, a.judge, a.seed)
     p.hold_down = a.hold_down
@@ -194,8 +212,17 @@ def main(argv: list[str] | None = None) -> int:
     title = a.title or meta.get("Title") or stem
     artist = a.artist or meta.get("Artist") or "unknown"
 
-    tps = red_lines(timing)
     samples, _ = load_osu(audio)
+    if timing is not None:
+        tps = red_lines(timing)
+    elif a.bpm is not None:
+        tps = [(a.offset, 60000.0 / a.bpm)]
+    else:
+        bpm, offset, sharpness = estimate_timing(samples)
+        tps = [(round(offset), 60000.0 / bpm)]
+        print(f"timing guessed from the audio: --bpm {bpm:.3f} --offset {round(offset)} "
+              f"(beat sharpness {sharpness:.2f}{'; weak, check it' if sharpness < 1.5 else ''})."
+              " Check it in the osu! editor and pass corrected values if off.")
     audio_ms = 1000.0 * len(samples) / SAMPLE_RATE
     cell_offset, n_cells = song_range(tps, audio_ms)
     n_rows = (-(-n_cells // L) + 1) * L                     # + overhang chunk

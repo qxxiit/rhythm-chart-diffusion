@@ -372,7 +372,15 @@ def test_chart_stats_end_to_end(data: Path, tmp_path: Path) -> None:
         f"{stem} [AI 2].osu", f"{stem} [AI 3].osu"]
     text = (out / f"{stem} [AI 2].osu").read_text()
     assert "Version:AI 2" in text and "Mode: 3" in text
-    assert generate_system.main([*gen, "--audio", str(folder / "audio.mp3")]) == 2   # no timing
+    bare = tmp_path / "gen_bare"                         # a bare audio file: one tempo, given
+    assert generate_system.main([*gen, "--audio", str(folder / "audio.mp3"), "--bpm", "150",
+                                 "--offset", "100", "--sr", "2", "--out", str(bare)]) == 0
+    (start, beat), = generate_system.red_lines(bare / "audio [AI 2].osu")  # 60000/150, on 100
+    assert abs(beat - 400) < 1e-6 and abs((start - 100) / 400 - round((start - 100) / 400)) < 1e-6
+    guessed = tmp_path / "gen_guessed"                   # or guessed from the audio
+    assert generate_system.main([*gen, "--audio", str(folder / "audio.mp3"), "--sr", "2",
+                                 "--out", str(guessed)]) == 0
+    assert (guessed / "audio.osz").exists()
     assert generate_system.main([*gen, "--osz", str(osz), "--max-ln", "-1", "--sr", "2",
                                  "--out", str(out)]) == 2                    # no such chart
     oracle_run = next((tmp_path / "cs").glob("eval_*_st-oracle"))

@@ -82,3 +82,15 @@ def test_from_osz_finds_the_audio_whatever_its_case(tmp_path):
 def test_long_notes_are_capped_by_default():
     a = generate_system.parse_args(["--osz", "x.osz"])
     assert a.hold_down and not generate_system.parse_args(["--osz", "x.osz", "--no-hold-down"]).hold_down
+
+
+def test_the_timing_options_are_checked(tmp_path):
+    song = tmp_path / "song.mp3"
+    song.write_bytes(b"")
+    for argv in (["--audio", str(song), "--bpm", "174"],                    # no offset
+                 ["--audio", str(song), "--offset", "120"],                 # no bpm
+                 ["--audio", str(song), "--bpm", "0", "--offset", "0"],
+                 ["--audio", str(song), "--bpm", "174", "--offset", "0", "--timing", str(song)],
+                 ["--osz", str(song), "--bpm", "174", "--offset", "0"],
+                 []):
+        assert generate_system.main(argv) == 2, argv
