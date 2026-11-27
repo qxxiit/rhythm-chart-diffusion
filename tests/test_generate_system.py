@@ -94,3 +94,44 @@ def test_the_timing_options_are_checked(tmp_path):
                  ["--osz", str(song), "--bpm", "174", "--offset", "0"],
                  []):
         assert generate_system.main(argv) == 2, argv
+
+
+def test_the_quiet_end_gets_no_notes():
+    import numpy as np
+    from src.data.audio import SAMPLE_RATE
+    from src.data.chart_parser import Note
+    rng = np.random.default_rng(0)
+    loud = rng.normal(0, 0.3, 20 * SAMPLE_RATE)                  # 20 s of noise, 10 s near silence
+    samples = np.concatenate([loud, rng.normal(0, 1e-5, 10 * SAMPLE_RATE)]).astype(np.float32)
+    tps = [(0.0, 500.0)]                                          # 120 BPM: 2 s bars
+    lo, hi = generate_system.quiet_span(samples, tps)
+    assert lo == 0.0 and 19_000 <= hi <= 22_000, (lo, hi)
+    notes = [Note(t, 0) for t in (0, 10_000, 19_500, 25_000)]
+    assert [n.time_ms for n in generate_system.keep_span(notes, lo, hi)] == [0, 10_000, 19_500]
+    lo, hi = generate_system.quiet_span(samples, tps, quiet=50)  # everything loud enough
+    assert hi >= 30_000
+
+
+def test_trim_lines_leaves_the_rest_of_the_osu_as_it_was():
+    from scripts.trim_quiet import trim_lines
+    text = ("[General]\nAudioFilename: audio.mp3\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n"
+            "[HitObjects]\n64,192,1000,1,0,0:0:0:0:\n192,192,25000,128,0,25500:0:0:0:0:\n"
+            "448,192,30000,1,0,0:0:0:0:\n")
+    out, kept, cut = trim_lines(text, 0, 21_000)
+    assert (kept, cut) == (1, 2)
+    assert out.startswith("[General]\nAudioFilename: audio.mp3\n\n[TimingPoints]\n0,500,4,1,0,100,1,0")
+    assert "1000,1,0" in out and "25000" not in out and "30000" not in out
+
+
+def test_a_tempo_change_is_named():
+    import numpy as np
+    from src.data.audio import SAMPLE_RATE
+    def clicks(bpm, seconds):
+        x = np.zeros(int(seconds * SAMPLE_RATE), dtype=np.float32)
+        for t in np.arange(0, seconds, 60.0 / bpm):
+            i = int(t * SAMPLE_RATE)
+            x[i:i + 200] += np.hanning(200).astype(np.float32)
+        return x
+    samples = np.concatenate([clicks(120, 60), clicks(97, 60)])
+    parts = generate_system.tempo_misfits(samples, 120.0)
+    assert parts and all(lo >= 30 for lo, _, _ in parts), parts   # only the second minute

@@ -126,3 +126,4 @@ Phase 1 (the AR baselines) is on hold since 2026-09-30 (MASTERPLAN).
 - 2026-11-23 (3) · The system on new songs
 - 2026-11-23 (4) · The final results table on the test split (predictions, results)
 - 2026-11-25 (1) · The system's steps, the chunks on their own, and the judge's songs (predictions, results)
+- 2026-11-27 (1) · Off the beat in the easy parts, notes in the quiet end: new songs

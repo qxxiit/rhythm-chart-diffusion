@@ -21,7 +21,12 @@ target SR (as evaluate.py --stats sample), drawn again until its long notes are 
 --max-ln of its onsets (players skipped the long-note charts as too hard, 2026-11-23), and the
 long-note share the passes aim at (--hold-share oracle in the system) is that chart's, and
 by default the long notes over it are made taps (--hold-down, not in the system); the choosing
-judge reads the target SR where it read the human chart's. Writes
+judge reads the target SR where it read the human chart's. A new song's chart spans the whole
+audio, where evaluate.py draws only the human chart's span: so the notes in the near-silent
+lead-in and fade-out (the bars quieter than the song's p90 bar minus --quiet) are left out (not in
+the system; scripts/trim_quiet.py does it to a set made before), and with the tempo guessed, the
+parts of the song whose own tempo is another are named (their notes are off the beat: give red
+lines). Writes
 <out>/<stem>.osz (the audio and one .osu per SR), default outputs/generated_system/<stem>/.
 """
 
@@ -41,9 +46,11 @@ from scripts import evaluate
 from scripts.generate import estimate_timing, model_input, red_lines, safe, song_range
 from src.data import chartstats
 from src.data.audio import SAMPLE_RATE, load_osu
+from src.data.beat_grid import from_timing_points
 from src.data.chart_parser import _kv, _split_sections
 from src.data.chart_writer import write_osu
-from src.data.tokenizer import L, decode, grammar_violations, make_metas
+from src.data.mel import frame_position, log_mel
+from src.data.tokenizer import BAR, D, L, decode, grammar_violations, make_metas
 from src.models.diffusion import load_denoiser, pick_device
 from src.models.judge import stable_hash
 from src.models.sampler import generate_song, post_song
@@ -86,6 +93,11 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("--hold-down", action=argparse.BooleanOptionalAction, default=True,
                     help="long notes over that share made taps (evaluate.py --hold-down; not in "
                          "the system: 11-23's first charts reached 56%% where 28%% was asked)")
+    ap.add_argument("--quiet", type=float, default=QUIET,
+                    help="the chart spans the bars no quieter than the song's p90 bar minus this "
+                         "(log-Mel): the near-silent lead-in and fade-out get no notes; 0: the "
+                         "whole audio, as before (not in the system: evaluate.py draws the human "
+                         "chart's span)")
     ap.add_argument("--stats-csv", type=Path, default=Path("data/chart_stats.csv"))
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--title", default=None)
@@ -106,6 +118,58 @@ def system_options(ckpt: Path, judge: Path, seed: int) -> tuple[argparse.Namespa
 
 
 AUDIO_SUFFIXES = (".mp3", ".ogg", ".wav", ".flac", ".m4a")
+# The bars a chart spans: no quieter than the song's p90 bar minus this (log-Mel mean). On
+# 1,500 train charts the bars at p90 - 8 hold 99.93% of the human onsets (16% of the charts
+# have a note or more outside them) and reach a median 1 bar, at p90 4, past the human chart's
+# last note (EXPERIMENTS 2026-11-27 (1)).
+QUIET = 8.0
+TEMPO_WINDOW_S = 30.0
+GRID_RATIOS = (1 / 2, 2 / 3, 3 / 4, 1.0, 4 / 3, 3 / 2, 2.0)
+
+
+def quiet_span(samples: np.ndarray, tps, quiet: float = QUIET) -> tuple[float, float]:
+    """(first ms, end ms) of the bars no quieter than the song's p90 bar minus quiet: the
+    audio a chart spans, the near-silent lead-in and fade-out left out. The bars are the
+    chart's (song_range's rows from a bar line at or before 0 ms, the red lines'), each bar's
+    loudness the mean of the whole song's log-Mel (as data/cache/logmel) over the bar."""
+    audio_ms = 1000.0 * len(samples) / SAMPLE_RATE
+    cell_offset, n_cells = song_range(tps, audio_ms)
+    grid = from_timing_points(tps)
+    n_bars = -(-n_cells // BAR)
+    edges = np.asarray(grid.time_from_cell(np.arange(n_bars + 1) * BAR - cell_offset, D),
+                       dtype=np.float64)
+    lm = log_mel(samples)
+    frames = np.clip(np.round(frame_position(edges)).astype(int), 0, len(lm))
+    loud = np.array([float(lm[a:b].mean()) if b > a else -np.inf
+                     for a, b in zip(frames[:-1], frames[1:])])
+    ok = np.flatnonzero(loud >= np.percentile(loud[np.isfinite(loud)], 90) - quiet)
+    return float(edges[ok[0]]), float(edges[ok[-1] + 1])
+
+
+def keep_span(notes, lo: float, hi: float) -> list:
+    """The notes whose head is inside [lo, hi) ms."""
+    return [n for n in notes if lo <= n.time_ms < hi]
+
+
+def tempo_misfits(samples: np.ndarray, bpm: float, window_s: float = TEMPO_WINDOW_S
+                  ) -> list[tuple[float, float, float]]:
+    """(start s, end s, that part's own tempo) for each part of the song (window_s long, half
+    overlapping) whose tempo, guessed on that part alone, is not the song's within 2% at a
+    ratio whose beats stay on its grid (1/2, 2/3, 3/4, 1, 4/3, 3/2, 2: a half-time or triplet
+    feel, as 공주열차's 116.5 in a 175 song): a guessed single tempo puts that part off the
+    beat grid. 2%: a quiet fade-out's own guess strays about 1% (DAY6's last 20 s: 133.5 against
+    132)."""
+    out = []
+    step = int(window_s * SAMPLE_RATE / 2)
+    size = int(window_s * SAMPLE_RATE)
+    for lo in range(0, max(len(samples) - size // 2, 1), step):
+        part = samples[lo:lo + size]
+        if len(part) < size // 2:
+            break
+        own = estimate_timing(part)[0]
+        if min(abs(own / (bpm * m) - 1) for m in GRID_RATIOS) > 0.02:
+            out.append((lo / SAMPLE_RATE, (lo + len(part)) / SAMPLE_RATE, own))
+    return out
 
 
 def member_name(info: zipfile.ZipInfo) -> str:
@@ -223,9 +287,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"timing guessed from the audio: --bpm {bpm:.3f} --offset {round(offset)} "
               f"(beat sharpness {sharpness:.2f}{'; weak, check it' if sharpness < 1.5 else ''})."
               " Check it in the osu! editor and pass corrected values if off.")
+        for lo, hi, own in tempo_misfits(samples, bpm):
+            print(f"  warning: {lo:.0f}-{hi:.0f} s sounds like {own:.1f} BPM, not {bpm:.1f}: its "
+                  "notes will be off the beat. Give the song's real red lines (--osz of a "
+                  "beatmap set of it, or --timing) for a tempo that changes.")
     audio_ms = 1000.0 * len(samples) / SAMPLE_RATE
     cell_offset, n_cells = song_range(tps, audio_ms)
     n_rows = (-(-n_cells // L) + 1) * L                     # + overhang chunk
+    span = quiet_span(samples, tps, a.quiet) if a.quiet > 0 else (-np.inf, np.inf)
+    if a.quiet > 0:
+        print(f"notes from {max(span[0], 0) / 1000:.1f} s to {min(span[1], audio_ms) / 1000:.1f} s "
+              f"(the bars no quieter than p90 - {a.quiet:g}; --quiet 0: all {audio_ms / 1000:.1f} s)")
     mel = model_input(samples, tps, cell_offset, n_rows)
     out = a.out or Path("outputs/generated_system") / stem
     out.mkdir(parents=True, exist_ok=True)
@@ -313,6 +385,8 @@ def main(argv: list[str] | None = None) -> int:
         bad = len(grammar_violations(tokens))
         chart = decode(tokens, make_metas(tps, cell_offset, len(tokens), sr))
         chart.audio_filename = audio_name
+        n_drawn = len(chart.notes)
+        chart.notes = keep_span(chart.notes, *span)
         version = f"AI {sr:g}"
         path = out / f"{stem} [{version}].osu"
         write_osu(path, chart, title=title, artist=artist, version=version,
@@ -321,7 +395,9 @@ def main(argv: list[str] | None = None) -> int:
         lns = sum(n.end_ms is not None for n in chart.notes)
         print(f"  s={sr:g}: {len(chart.notes):,} notes, long notes "
               f"{lns / max(len(chart.notes), 1):.0%} (asked {share:.0%}, train chart "
-              f"{stat_key}), grammar violations {bad} -> {path.name}")
+              f"{stat_key}), grammar violations {bad}"
+              f"{f', {n_drawn - len(chart.notes)} in the quiet lead-in / fade-out left out' if n_drawn > len(chart.notes) else ''}"
+              f" -> {path.name}")
     osz = out / f"{stem}.osz"
     with zipfile.ZipFile(osz, "w", zipfile.ZIP_DEFLATED) as z:
         z.write(out / audio_name, audio_name)
