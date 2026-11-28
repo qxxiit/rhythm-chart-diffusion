@@ -28,7 +28,9 @@ the system; scripts/trim_quiet.py does it to a set made before), and with the te
 parts of the song whose own tempo is another are named (their notes are off the beat: give red
 lines), their quiet bars left without notes. A section that comes back 16+ bars later (a
 chorus) takes the chart of the one with more notes (--unify; not in the system either: the user
-of two new songs, 11/28, the choruses not the same). Writes
+of two new songs, 11/28, the choruses not the same); from SR 3, runs of split chords swap hands
+and the loudest bars take 5% more notes (--hands, src/models/hands.py: the user, 11/29, of the
+chord streams and the drops). Writes
 <out>/<stem>.osz (the audio and one .osu per SR), default outputs/generated_system/<stem>/.
 """
 
@@ -55,6 +57,7 @@ from src.data.mel import frame_position, log_mel
 from src.data.tokenizer import BAR, D, K, L, decode, grammar_violations, make_metas
 from src.models.diffusion import load_denoiser, pick_device
 from src.models.judge import stable_hash
+from src.models.hands import drop_chords, hand_swap
 from src.models.sampler import (PAD, Styled, _beat_len_fn, _song_frames, copy_sections,
                                 generate_song, hold_rules, post_song)
 from src.models.select import WindowJudge
@@ -104,6 +107,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("--unify", action=argparse.BooleanOptionalAction, default=True,
                     help="a section that comes back 16+ bars later (a chorus) takes the chart of "
                          "the one with more notes, whole (unify_sections; not in the system)")
+    ap.add_argument("--hands", action=argparse.BooleanOptionalAction, default=True,
+                    help=f"from SR {HANDS_SR:g}: runs of split chords swap hands (12 34 12 ...) and "
+                         f"the loudest 20%% bars take {DROP_GAIN:.0%} more notes, chords on the "
+                         "strongest beats (src/models/hands.py; not in the system)")
     ap.add_argument("--stats-csv", type=Path, default=Path("data/chart_stats.csv"))
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--title", default=None)
@@ -134,6 +141,9 @@ MISFIT_QUIET = 2.0              # misfit_quiet: a part in another tempo's bars t
 UNIFY_LAG = 16                  # unify_sections: sections that come back 16+ bars later (the
                                 # system's copy_sections already takes most of the 8-bar ones)
 UNIFY_BIAS = 1e9                # nats a bar: no model veto
+HANDS_SR = 3.0                  # hands: from this SR (under it the human charts' drops and hands
+                                # are as the system's, EXPERIMENTS 2026-11-28 (1), 2026-11-29 (1))
+DROP_GAIN = 0.05                # hands: the loudest 20% bars take 5% more notes
 GRID_RATIOS = (1 / 2, 2 / 3, 3 / 4, 1.0, 4 / 3, 3 / 2, 2.0)
 
 
@@ -152,6 +162,16 @@ def bar_loudness(samples: np.ndarray, tps) -> tuple[np.ndarray, np.ndarray]:
     loud = np.array([float(lm[a:b].mean()) if b > a else -np.inf
                      for a, b in zip(frames[:-1], frames[1:])])
     return edges, loud - np.percentile(loud[np.isfinite(loud)], 90)
+
+
+def onset_strength(samples: np.ndarray, tps, cell_offset: int, n_rows: int) -> np.ndarray:
+    """[n_rows] the whole song's log-Mel flux (the positive change, summed over the bands) at
+    each row's time: how strong a sound starts there."""
+    lm = log_mel(samples)
+    flux = np.r_[0.0, np.maximum(np.diff(lm, axis=0), 0).sum(axis=1)]
+    ms = np.asarray(from_timing_points(tps).time_from_cell(np.arange(n_rows) - cell_offset, D),
+                    dtype=np.float64)
+    return flux[np.clip(np.round(frame_position(ms)).astype(int), 0, len(flux) - 1)]
 
 
 def quiet_span(samples: np.ndarray, tps, quiet: float = QUIET) -> tuple[float, float]:
@@ -363,6 +383,8 @@ def main(argv: list[str] | None = None) -> int:
     cell_offset, n_cells = song_range(tps, audio_ms)
     n_rows = (-(-n_cells // L) + 1) * L                     # + overhang chunk
     span = quiet_span(samples, tps, a.quiet) if a.quiet > 0 else (-np.inf, np.inf)
+    bar_loud = bar_loudness(samples, tps)[1]
+    row_strength = onset_strength(samples, tps, cell_offset, n_rows)
     if a.quiet > 0:
         print(f"notes from {max(span[0], 0) / 1000:.1f} s to {min(span[1], audio_ms) / 1000:.1f} s "
               f"(the bars no quieter than p90 - {a.quiet:g}; --quiet 0: all {audio_ms / 1000:.1f} s)")
@@ -450,6 +472,12 @@ def main(argv: list[str] | None = None) -> int:
                            alike_keep=p.alike_keep, strong=p.strong_chords,
                            lane_guidance=p.lane_guidance, lane_temperature=p.lane_temp,
                            release_temperature=release_temp)
+        swapped = added = 0
+        if a.hands and sr >= HANDS_SR:
+            flat = np.asarray(tokens).reshape(-1, K).copy()
+            swapped = hand_swap(flat, n_cells)
+            added = drop_chords(flat, n_cells, bar_loud, row_strength, DROP_GAIN)
+            tokens = flat.reshape(np.shape(tokens))
         unified = 0
         if a.unify:
             tokens, unified = unify_sections(model, tokens, mel, sr, tps, cell_offset, n_cells,
@@ -472,6 +500,7 @@ def main(argv: list[str] | None = None) -> int:
               f"{stat_key}), grammar violations {bad}"
               f"{f', {n_drawn - n_span} in the quiet lead-in / fade-out left out' if n_drawn > n_span else ''}"
               f"{f', {n_span - len(chart.notes)} in quiet parts in another tempo left out' if n_span > len(chart.notes) else ''}"
+              f"{f', {swapped} chord rows swapping hands, {added} notes added in the loudest bars' if swapped or added else ''}"
               f"{f', {unified} bars of sections that come back unified' if unified else ''}"
               f" -> {path.name}")
     osz = out / f"{stem}.osz"
