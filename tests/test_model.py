@@ -1789,6 +1789,16 @@ def test_copy_sections_brings_a_stretch_back_as_a_whole() -> None:
     assert np.array_equal(out[4 * BAR:], sparse[4 * BAR:])
     assert run(sparse.copy(), -5.0, back=True) == 0                  # the score still decides
 
+    thin = song.copy()                                  # bars 0-3 half as dense: past the
+    for b in range(4):                                  # 15% check, but not past density inf
+        for row, k in bars[b][2:]:
+            thin[b * BAR + row, k] = EMPTY
+    assert run(thin.copy(), 5.0, keep_notes=True, back=True) == 0
+    out = thin.copy()
+    assert run(out, 5.0, keep_notes=True, back=True, density=float("inf")) == 4
+    assert np.array_equal(out[:4 * BAR], thin[8 * BAR:12 * BAR])     # the denser one, both
+    assert np.array_equal(out[8 * BAR:12 * BAR], thin[8 * BAR:12 * BAR])
+
     long = np.eye(20)                                   # bars 8-19 as 0-11 (lag 8): pieces
     for t in range(8, 20):                              # 8-15 from 0-7, then 16-19 from
         long[t, t - 8] = long[t - 8, t] = 0.9           # 8-11, as just copied

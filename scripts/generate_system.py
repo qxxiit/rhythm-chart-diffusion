@@ -26,7 +26,9 @@ audio, where evaluate.py draws only the human chart's span: so the notes in the 
 lead-in and fade-out (the bars quieter than the song's p90 bar minus --quiet) are left out (not in
 the system; scripts/trim_quiet.py does it to a set made before), and with the tempo guessed, the
 parts of the song whose own tempo is another are named (their notes are off the beat: give red
-lines). Writes
+lines), their quiet bars left without notes. A section that comes back 16+ bars later (a
+chorus) takes the chart of the one with more notes (--unify; not in the system either: the user
+of two new songs, 11/28, the choruses not the same). Writes
 <out>/<stem>.osz (the audio and one .osu per SR), default outputs/generated_system/<stem>/.
 """
 
@@ -50,10 +52,11 @@ from src.data.beat_grid import from_timing_points
 from src.data.chart_parser import _kv, _split_sections
 from src.data.chart_writer import write_osu
 from src.data.mel import frame_position, log_mel
-from src.data.tokenizer import BAR, D, L, decode, grammar_violations, make_metas
+from src.data.tokenizer import BAR, D, K, L, decode, grammar_violations, make_metas
 from src.models.diffusion import load_denoiser, pick_device
 from src.models.judge import stable_hash
-from src.models.sampler import generate_song, post_song
+from src.models.sampler import (PAD, Styled, _beat_len_fn, _song_frames, copy_sections,
+                                generate_song, hold_rules, post_song)
 from src.models.select import WindowJudge
 
 # scripts/system.sh (DECISIONS through 2026-11-20): the flags of both stages, of the draw, and
@@ -98,6 +101,9 @@ def parse_args(argv=None) -> argparse.Namespace:
                          "(log-Mel): the near-silent lead-in and fade-out get no notes; 0: the "
                          "whole audio, as before (not in the system: evaluate.py draws the human "
                          "chart's span)")
+    ap.add_argument("--unify", action=argparse.BooleanOptionalAction, default=True,
+                    help="a section that comes back 16+ bars later (a chorus) takes the chart of "
+                         "the one with more notes, whole (unify_sections; not in the system)")
     ap.add_argument("--stats-csv", type=Path, default=Path("data/chart_stats.csv"))
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--title", default=None)
@@ -124,14 +130,17 @@ AUDIO_SUFFIXES = (".mp3", ".ogg", ".wav", ".flac", ".m4a")
 # last note (EXPERIMENTS 2026-11-27 (1)).
 QUIET = 8.0
 TEMPO_WINDOW_S = 30.0
+MISFIT_QUIET = 2.0              # misfit_quiet: a part in another tempo's bars this far under p90
+UNIFY_LAG = 16                  # unify_sections: sections that come back 16+ bars later (the
+                                # system's copy_sections already takes most of the 8-bar ones)
+UNIFY_BIAS = 1e9                # nats a bar: no model veto
 GRID_RATIOS = (1 / 2, 2 / 3, 3 / 4, 1.0, 4 / 3, 3 / 2, 2.0)
 
 
-def quiet_span(samples: np.ndarray, tps, quiet: float = QUIET) -> tuple[float, float]:
-    """(first ms, end ms) of the bars no quieter than the song's p90 bar minus quiet: the
-    audio a chart spans, the near-silent lead-in and fade-out left out. The bars are the
-    chart's (song_range's rows from a bar line at or before 0 ms, the red lines'), each bar's
-    loudness the mean of the whole song's log-Mel (as data/cache/logmel) over the bar."""
+def bar_loudness(samples: np.ndarray, tps) -> tuple[np.ndarray, np.ndarray]:
+    """(bar lines in ms [n_bars + 1], each bar's loudness minus the song's p90 bar's [n_bars]):
+    the chart's bars (song_range's rows from a bar line at or before 0 ms, the red lines'),
+    each bar's loudness the mean of the whole song's log-Mel (as data/cache/logmel) over it."""
     audio_ms = 1000.0 * len(samples) / SAMPLE_RATE
     cell_offset, n_cells = song_range(tps, audio_ms)
     grid = from_timing_points(tps)
@@ -142,8 +151,61 @@ def quiet_span(samples: np.ndarray, tps, quiet: float = QUIET) -> tuple[float, f
     frames = np.clip(np.round(frame_position(edges)).astype(int), 0, len(lm))
     loud = np.array([float(lm[a:b].mean()) if b > a else -np.inf
                      for a, b in zip(frames[:-1], frames[1:])])
-    ok = np.flatnonzero(loud >= np.percentile(loud[np.isfinite(loud)], 90) - quiet)
+    return edges, loud - np.percentile(loud[np.isfinite(loud)], 90)
+
+
+def quiet_span(samples: np.ndarray, tps, quiet: float = QUIET) -> tuple[float, float]:
+    """(first ms, end ms) of the bars no quieter than the song's p90 bar minus quiet: the
+    audio a chart spans, the near-silent lead-in and fade-out left out."""
+    edges, rel = bar_loudness(samples, tps)
+    ok = np.flatnonzero(rel >= -quiet)
     return float(edges[ok[0]]), float(edges[ok[-1] + 1])
+
+
+def misfit_quiet(samples: np.ndarray, tps, parts, quiet: float = MISFIT_QUIET
+                 ) -> list[tuple[float, float]]:
+    """(start ms, end ms) of the bars inside a part in another tempo (tempo_misfits) that are
+    quieter than the song's p90 bar minus quiet: an intro or a bridge in its own tempo, whose
+    notes the song's grid puts off the beat (FIRE BIRD's first 30 s, 2.5-6 under)."""
+    edges, rel = bar_loudness(samples, tps)
+    out = []
+    for lo, hi, _ in parts:
+        for b in np.flatnonzero(rel < -quiet):
+            if edges[b] >= 1000 * lo and edges[b + 1] <= 1000 * hi:
+                out.append((float(edges[b]), float(edges[b + 1])))
+    return sorted(set(out))
+
+
+def drop_spans(notes, spans) -> list:
+    """The notes whose head is in none of the spans [lo, hi) ms."""
+    return [n for n in notes if not any(lo <= n.time_ms < hi for lo, hi in spans)]
+
+
+def unify_sections(model, tokens: np.ndarray, mel, sr: float, tps, cell_offset: int,
+                   n_cells: int, stats=None, release_gap: int | None = None
+                   ) -> tuple[np.ndarray, int]:
+    """The choruses and other sections that come back (structure.section_runs: 4+ bars, 16+
+    bars later) take one chart, the one with more notes: sampler.copy_sections with no
+    density check and no model veto, the denser of the two copied onto the other (keep and
+    back). Returns the bars that took another's notes. Not in the system (its copy_sections
+    keeps a stretch's notes when the two differ by more than 15% or the model prefers its own,
+    as the human charts do half the time): the user, 11/28, of two new songs' level-3
+    charts: the choruses are not the same and their difficulty uneven (공주열차's second
+    chorus took the first's rhythm in 5% of its bars, the third the second's in 7%, 10.7
+    against 7.5 and 7.7 against 11.5 onset rows a bar). The tokens as post_song gives them
+    ([n_chunks, L, K]); returns (a new array, the bars that took another's notes). The model
+    sees the stats the passes saw (post_song's Styled)."""
+    if stats is not None:
+        model = Styled(model, None, None, stats=stats)
+    if release_gap is None:                     # as post_song: by the SR
+        release_gap = hold_rules(sr)[1]
+    song = np.concatenate([np.asarray(tokens, dtype=np.int64).reshape(-1, K),
+                           np.full((L, K), PAD, dtype=np.int64)])
+    frames, s_audio = _song_frames(model, mel, len(song), n_cells)
+    bars = copy_sections(model, song, frames, sr, _beat_len_fn(tps, cell_offset), n_cells,
+                         s_audio, bias=UNIFY_BIAS, keep_notes=True, back=True,
+                         min_lag=UNIFY_LAG, release_gap=release_gap, density=float("inf"))
+    return song[:-L].reshape(np.shape(tokens)).astype(np.int8), bars
 
 
 def keep_span(notes, lo: float, hi: float) -> list:
@@ -277,6 +339,7 @@ def main(argv: list[str] | None = None) -> int:
     artist = a.artist or meta.get("Artist") or "unknown"
 
     samples, _ = load_osu(audio)
+    off_tempo = []
     if timing is not None:
         tps = red_lines(timing)
     elif a.bpm is not None:
@@ -287,10 +350,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"timing guessed from the audio: --bpm {bpm:.3f} --offset {round(offset)} "
               f"(beat sharpness {sharpness:.2f}{'; weak, check it' if sharpness < 1.5 else ''})."
               " Check it in the osu! editor and pass corrected values if off.")
-        for lo, hi, own in tempo_misfits(samples, bpm):
+        misfits = tempo_misfits(samples, bpm)
+        for lo, hi, own in misfits:
             print(f"  warning: {lo:.0f}-{hi:.0f} s sounds like {own:.1f} BPM, not {bpm:.1f}: its "
                   "notes will be off the beat. Give the song's real red lines (--osz of a "
                   "beatmap set of it, or --timing) for a tempo that changes.")
+        off_tempo = misfit_quiet(samples, tps, misfits)
+        if off_tempo:
+            print(f"  the quiet bars of those parts get no notes: {len(off_tempo)} bars "
+                  f"({off_tempo[0][0] / 1000:.1f}-{off_tempo[-1][1] / 1000:.1f} s)")
     audio_ms = 1000.0 * len(samples) / SAMPLE_RATE
     cell_offset, n_cells = song_range(tps, audio_ms)
     n_rows = (-(-n_cells // L) + 1) * L                     # + overhang chunk
@@ -382,11 +450,17 @@ def main(argv: list[str] | None = None) -> int:
                            alike_keep=p.alike_keep, strong=p.strong_chords,
                            lane_guidance=p.lane_guidance, lane_temperature=p.lane_temp,
                            release_temperature=release_temp)
+        unified = 0
+        if a.unify:
+            tokens, unified = unify_sections(model, tokens, mel, sr, tps, cell_offset, n_cells,
+                                             stats=buckets, release_gap=p.release_gap)
         bad = len(grammar_violations(tokens))
         chart = decode(tokens, make_metas(tps, cell_offset, len(tokens), sr))
         chart.audio_filename = audio_name
         n_drawn = len(chart.notes)
         chart.notes = keep_span(chart.notes, *span)
+        n_span = len(chart.notes)
+        chart.notes = drop_spans(chart.notes, off_tempo)
         version = f"AI {sr:g}"
         path = out / f"{stem} [{version}].osu"
         write_osu(path, chart, title=title, artist=artist, version=version,
@@ -396,7 +470,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  s={sr:g}: {len(chart.notes):,} notes, long notes "
               f"{lns / max(len(chart.notes), 1):.0%} (asked {share:.0%}, train chart "
               f"{stat_key}), grammar violations {bad}"
-              f"{f', {n_drawn - len(chart.notes)} in the quiet lead-in / fade-out left out' if n_drawn > len(chart.notes) else ''}"
+              f"{f', {n_drawn - n_span} in the quiet lead-in / fade-out left out' if n_drawn > n_span else ''}"
+              f"{f', {n_span - len(chart.notes)} in quiet parts in another tempo left out' if n_span > len(chart.notes) else ''}"
+              f"{f', {unified} bars of sections that come back unified' if unified else ''}"
               f" -> {path.name}")
     osz = out / f"{stem}.osz"
     with zipfile.ZipFile(osz, "w", zipfile.ZIP_DEFLATED) as z:

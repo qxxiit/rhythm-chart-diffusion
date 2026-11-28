@@ -1910,7 +1910,7 @@ def copy_sections(model, song: np.ndarray, frames: torch.Tensor, s: float, beat_
                   lane_model=None, temperature: float = 0.5,
                   rng: np.random.Generator | None = None, sim: float = SECTION_SIM,
                   min_bars: int = SECTION_BARS, min_lag: int = SECTION_LAG,
-                  release_gap: int = 0) -> int:
+                  release_gap: int = 0, density: float = COPY_DENSITY) -> int:
     """A stretch where the music comes back takes the notes it had where the music was
     before, as a whole; returns how many bars did (either way, with back).
 
@@ -1938,6 +1938,8 @@ def copy_sections(model, song: np.ndarray, frames: torch.Tensor, s: float, beat_
                 keep_notes left out, humans repeat the rhythm in 55%, as often as in all
                 the stretches' bars (40 val songs, 2026-10-12). Bars a piece taken wrote or
                 read are not written backwards again, so an earlier copy stays a copy
+    density     the two may differ by this share of the piece's notes (COPY_DENSITY; inf:
+                any, as generate_system's --unify asks of a song's choruses)
     new_lanes   the bars of taps of a piece taken get their lanes chosen again afterwards, the
                 rhythm and chord sizes kept, as the carry's (_relane_bar, lane_model at the
                 temperature): humans bring back a section's rhythm in half its bars, its
@@ -1967,7 +1969,8 @@ def copy_sections(model, song: np.ndarray, frames: torch.Tensor, s: float, beat_
                 if locked[p0 - lag:p0 - lag + m].any():
                     continue
                 dst, src, own, new = a0, r0, new, own
-            if abs(int(new.sum()) - int(own.sum())) > max(m, COPY_DENSITY * own.sum()) \
+            limit = np.inf if np.isinf(density) else max(m, density * own.sum())
+            if abs(int(new.sum()) - int(own.sum())) > limit \
                     or (keep_notes and new.sum() < own.sum()):
                 continue
             notes = _bar_notes(song, src, m * BAR)

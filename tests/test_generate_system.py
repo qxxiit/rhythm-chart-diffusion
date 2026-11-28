@@ -135,3 +135,18 @@ def test_a_tempo_change_is_named():
     samples = np.concatenate([clicks(120, 60), clicks(97, 60)])
     parts = generate_system.tempo_misfits(samples, 120.0)
     assert parts and all(lo >= 30 for lo, _, _ in parts), parts   # only the second minute
+
+
+def test_the_quiet_bars_of_a_part_in_another_tempo_get_no_notes():
+    import numpy as np
+    from src.data.audio import SAMPLE_RATE
+    from src.data.chart_parser import Note
+    rng = np.random.default_rng(0)
+    samples = np.concatenate([rng.normal(0, 0.01, 20 * SAMPLE_RATE),     # a quiet intro
+                              rng.normal(0, 0.3, 40 * SAMPLE_RATE)]).astype(np.float32)
+    tps = [(0.0, 500.0)]                                                 # 2 s bars
+    spans = generate_system.misfit_quiet(samples, tps, [(0.0, 30.0, 97.0)])
+    assert spans and spans[0][0] == 0.0 and spans[-1][1] <= 20_000, spans  # not the loud bars
+    assert generate_system.misfit_quiet(samples, tps, []) == []
+    notes = [Note(t, 0) for t in (1_000, 15_000, 21_000, 40_000)]
+    assert [n.time_ms for n in generate_system.drop_spans(notes, spans)] == [21_000, 40_000]
