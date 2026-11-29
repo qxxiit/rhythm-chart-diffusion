@@ -781,6 +781,18 @@ def test_train_and_sample_on_real_mel(data: Path, tmp_path: Path) -> None:
     assert playtest_pack.main(["--single", *single, "--max-hold-share", "1",
                                "--list-songs", str(listed)]) == 0
     assert len(listed.read_text().split()) == 2
+    from scripts import xy_pack                         # two runs of those songs, blind
+    xy = tmp_path / "xy_try"
+    assert xy_pack.main(["--runs", str(fake), str(fake), "--names", "a", "b", "--keys-file",
+                         str(listed), "--manifest", str(data / "manifest.csv"), "--root",
+                         str(data / "raw"), "--cache", str(data / "cache"), "--out", str(xy)]) == 0
+    sets = sorted(xy.glob("*.osz"))
+    assert len(sets) == 2 and (xy / "xy_try.zip").exists()
+    with zipfile.ZipFile(sets[0]) as zf:
+        assert sum(n.endswith(("[X].osu", "[Y].osu", "[Human].osu")) for n in zf.namelist()) == 3
+    assert len((xy / "key_open_after_playing.txt").read_text().splitlines()) == 2
+    with zipfile.ZipFile(xy / "xy_try.zip") as zf:
+        assert not any("key" in n for n in zf.namelist())
     assert playtest_pack.main(["--single", *single, "--max-hold-share", "-1",
                                "--list-songs", str(listed)]) == 2           # none that short of holds
     assert playtest_pack.main(["--single", "--from-run", str(fake), "--versions", "2",
