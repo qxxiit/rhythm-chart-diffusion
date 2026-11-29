@@ -30,7 +30,10 @@ lines), their quiet bars left without notes. A section that comes back 16+ bars 
 chorus) takes the chart of the one with more notes (--unify; not in the system either: the user
 of two new songs, 11/28, the choruses not the same); from SR 3, runs of split chords swap hands
 and the loudest bars take 5% more notes (--hands, src/models/hands.py: the user, 11/29, of the
-chord streams and the drops). Writes
+chord streams and the drops). --ckpt a model that reads the stems (ps-v1) or the structure
+channels too (ps-v2): the song's stems are separated here (htdemucs, about 20 s a song) and
+its structure read from the audio (song_input), the chart stats taken from chart_stats_v2.csv,
+no hold bias. Writes
 <out>/<stem>.osz (the audio and one .osu per SR), default outputs/generated_system/<stem>/.
 """
 
@@ -53,7 +56,9 @@ from src.data.audio import SAMPLE_RATE, load_osu
 from src.data.beat_grid import from_timing_points
 from src.data.chart_parser import _kv, _split_sections
 from src.data.chart_writer import write_osu
-from src.data.mel import frame_position, log_mel
+from src.data.cache import FRAMES_PER_CELL
+from src.data.mel import N_MELS, STEM_BANDS, frame_position, log_mel, on_grid, song_stats
+from src.data.structure_input import bar_features, struct_frames
 from src.data.tokenizer import BAR, D, K, L, decode, grammar_violations, make_metas
 from src.models.diffusion import load_denoiser, pick_device
 from src.models.judge import stable_hash
@@ -111,7 +116,12 @@ def parse_args(argv=None) -> argparse.Namespace:
                     help=f"from SR {HANDS_SR:g}: runs of split chords swap hands (12 34 12 ...) and "
                          f"the loudest 20%% bars take {DROP_GAIN:.0%} more notes, chords on the "
                          "strongest beats (src/models/hands.py; not in the system)")
-    ap.add_argument("--stats-csv", type=Path, default=Path("data/chart_stats.csv"))
+    ap.add_argument("--stats-csv", type=Path, default=None,
+                    help="the train charts' stats to take a chart's from (default: "
+                         "data/chart_stats.csv, or chart_stats_v2.csv for a model with the six)")
+    ap.add_argument("--hold-bias", type=float, default=None,
+                    help="the draw's hold bias (default: the system's 0.2 for an 80-channel "
+                         "model, 0 for a model that reads the stems)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--title", default=None)
     ap.add_argument("--artist", default=None)
@@ -172,6 +182,38 @@ def onset_strength(samples: np.ndarray, tps, cell_offset: int, n_rows: int) -> n
     ms = np.asarray(from_timing_points(tps).time_from_cell(np.arange(n_rows) - cell_offset, D),
                     dtype=np.float64)
     return flux[np.clip(np.round(frame_position(ms)).astype(int), 0, len(flux) - 1)]
+
+
+def song_input(audio: Path, samples: np.ndarray, tps, cell_offset: int, n_rows: int,
+               n_cells: int, n_mels: int, device: str = "auto", separate=None) -> np.ndarray:
+    """[n_rows * 4, n_mels] what a model with n_mels audio channels reads of a new song, on its
+    token grid: the mix's 80 bands (generate.model_input); for 144, the four stems' features
+    after them as data/cache/stems has them (scripts/stems.py: htdemucs on the file at its own
+    rate, 16 bands a stem on the mix's frames, standardized over the song); for 165, the
+    structure channels of its bars and the reference channels at zero (structure_input: the
+    sampler fills them as it draws). separate: stems.demucs_separator's (tests give a fake)."""
+    mel = model_input(samples, tps, cell_offset, n_rows)
+    if n_mels <= N_MELS:
+        return mel
+    from scripts import stems
+    from src.data.audio import decode_osu
+    if separate is None:
+        dev = pick_device(device).type
+        print(f"separating the stems (htdemucs, {dev}) ...", flush=True)
+        separate = stems.demucs_separator(dev)[0]
+    d = decode_osu(audio)
+    parts, rate = separate(d.samples, d.sample_rate)
+    feats = stems.stem_features(parts, rate, len(log_mel(samples)))
+    mean, std = song_stats(feats)
+    grid = from_timing_points(tps)
+    times = grid.frame_times(-cell_offset, n_rows, frames_per_cell=FRAMES_PER_CELL)
+    wide = [mel, (on_grid(feats.astype(np.float16), times) - mean) / std]
+    if n_mels > N_MELS + STEM_BANDS:
+        wide.append(struct_frames(bar_features(mel, n_cells), 0, n_rows, FRAMES_PER_CELL))
+    out = np.concatenate(wide, axis=1).astype(np.float32)
+    if out.shape[1] != n_mels:
+        raise ValueError(f"a model with {n_mels} audio channels: {out.shape[1]} can be made")
+    return out
 
 
 def quiet_span(samples: np.ndarray, tps, quiet: float = QUIET) -> tuple[float, float]:
@@ -388,7 +430,13 @@ def main(argv: list[str] | None = None) -> int:
     if a.quiet > 0:
         print(f"notes from {max(span[0], 0) / 1000:.1f} s to {min(span[1], audio_ms) / 1000:.1f} s "
               f"(the bars no quieter than p90 - {a.quiet:g}; --quiet 0: all {audio_ms / 1000:.1f} s)")
-    mel = model_input(samples, tps, cell_offset, n_rows)
+    model = load_denoiser(a.ckpt, pick_device(a.device))
+    n_mels = model.config.n_mels
+    mel = song_input(audio, samples, tps, cell_offset, n_rows, n_cells, n_mels, a.device)
+    if a.hold_bias is None:          # full-v4 draws too few long notes (the system's 0.2); the
+        d.hold_bias = 0.2 if n_mels <= N_MELS else 0.0      # stems models do not (run_1145)
+    else:
+        d.hold_bias = a.hold_bias
     out = a.out or Path("outputs/generated_system") / stem
     out.mkdir(parents=True, exist_ok=True)
     audio_name = "audio" + audio.suffix.lower()
@@ -396,12 +444,13 @@ def main(argv: list[str] | None = None) -> int:
     print(f"{title} - {artist}: {audio_ms / 1000:.1f} s, {60000.0 / tps[0][1]:.2f} BPM"
           f"{f' ({len(tps)} red lines)' if len(tps) > 1 else ''}, {n_cells:,} cells")
 
-    model = load_denoiser(a.ckpt, pick_device(a.device))
     spec = getattr(model, "chart_stats", None)
     if spec is None:
         print(f"{a.ckpt} was trained without chart stats", file=sys.stderr)
         return 2
-    table = chartstats.read_stats(a.stats_csv)
+    stats_csv = a.stats_csv or Path("data/chart_stats_v2.csv" if "move_stair" in spec["names"]
+                                    else "data/chart_stats.csv")
+    table = chartstats.read_stats(stats_csv)
     judge = WindowJudge(a.judge, next(model.parameters()).device)
     taper = tuple(float(v) for v in d.onset_taper.split(","))
     mirror_shares = dict(zip((1, 2, 4), map(float, p.mirror_shares.split(",")), strict=True))

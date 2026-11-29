@@ -150,3 +150,37 @@ def test_the_quiet_bars_of_a_part_in_another_tempo_get_no_notes():
     assert generate_system.misfit_quiet(samples, tps, []) == []
     notes = [Note(t, 0) for t in (1_000, 15_000, 21_000, 40_000)]
     assert [n.time_ms for n in generate_system.drop_spans(notes, spans)] == [21_000, 40_000]
+
+
+def test_a_new_songs_input_for_a_model_with_stems_and_structure(tmp_path):
+    import numpy as np
+    from src.data.audio import SAMPLE_RATE, resample
+    from src.data.chart_parser import Chart, Note
+    from src.data.chart_writer import write_osu
+    from src.data.tokenizer import BAR, L
+    from scripts.generate import model_input, song_range
+    import soundfile as sf
+    rng = np.random.default_rng(0)
+    wav = (rng.normal(0, 0.2, 40 * 44100)).astype(np.float32)
+    path = tmp_path / "song.wav"
+    sf.write(path, wav, 44100)
+    samples, _ = generate_system.load_osu(path)
+    tps = [(0.0, 500.0)]
+    cell_offset, n_cells = song_range(tps, 1000.0 * len(samples) / SAMPLE_RATE)
+    n_rows = (-(-n_cells // L) + 1) * L
+
+    def fake(mono, rate):
+        return np.stack([mono * g for g in (0.5, 0.2, 0.2, 0.1)]), rate
+
+    base = model_input(samples, tps, cell_offset, n_rows)
+    assert generate_system.song_input(path, samples, tps, cell_offset, n_rows, n_cells, 80).shape \
+        == base.shape
+    wide = generate_system.song_input(path, samples, tps, cell_offset, n_rows, n_cells, 144,
+                                      separate=fake)
+    assert wide.shape == (n_rows * 4, 144) and np.allclose(wide[:, :80], base)
+    assert abs(float(wide[:n_cells * 4, 80:].mean())) < 0.2          # standardized over the song
+    full = generate_system.song_input(path, samples, tps, cell_offset, n_rows, n_cells, 165,
+                                      separate=fake)
+    assert full.shape == (n_rows * 4, 165) and np.allclose(full[:, :144], wide)
+    assert full[0, 144] == 0 and full[(n_cells // BAR - 1) * BAR * 4, 144] == 1   # the place
+    assert (full[:, 156:] == 0).all()                                # the reference: the sampler's
