@@ -16,7 +16,8 @@
 #   "--dense-taps 0.2 --dense-repeats"), EXTRA (more flags for the passes, e.g. the lanes
 #   drawn again in units: "--relane --lanes forward --refine 2 --lane-temp 1
 #   --lane-inner-temp 0.5 --lane-unit 24"), OUT (where the paths and logs go, outputs/system),
-#   SONGS (a file of chart keys: only those charts, evaluate.py --keys-file; with N 0).
+#   SONGS (a file of chart keys: only those charts, evaluate.py --keys-file; with N 0),
+#   DRAWX (flags after the draw's, the later one winning: a candidate's, e.g. "--loud-bias 0").
 # The draw and the final run are written where evaluate.py writes them (CKPT's directory); the
 # final run's path is in OUT/SPLIT_nN.path, the logs beside it. 120 songs take
 # about 1 h 30 min on the MacBook (M-series, MPS). Then, for a playtest pack:
@@ -32,6 +33,7 @@ DENSE=${DENSE:---dense-taps 0.2 --dense-repeats}
 EXTRA=${EXTRA:-}
 O=${OUT:-outputs/system}
 SONGS=${SONGS:-}
+DRAWX=${DRAWX:-}
 [ -f "$CKPT" ] || { echo "no $CKPT"; exit 2; }
 [ -d "$JUDGE" ] || { echo "no $JUDGE (the choosing judge)"; exit 2; }
 mkdir -p $O
@@ -69,7 +71,7 @@ sharded() {             # NAME FLAGS...: SHARDS processes, merged; the run's pat
 }
 
 tag=${SPLIT}_n$N
-sharded ${tag}_draw $DRAW
+sharded ${tag}_draw $DRAW $DRAWX
 sharded $tag --from-charts "$(cat $O/${tag}_draw.path)" $RESTS $REUSE $HOLDS $CHORDS $JACKS \
     $MIRROR $LAST $DENSE $EXTRA
 echo "the system's charts: $(cat $O/$tag.path)"
