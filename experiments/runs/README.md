@@ -57,4 +57,5 @@ The current system in one command is [`scripts/system.sh`](../../scripts/system.
 | `run_1144` | 11/25 | the rest of the final table on test: the raw draw (no choosing, no passes), the same with every chunk on its own, the system's judge on 60/120/200 songs | the choosing -0.067 full, -0.099 taps; the passes +0.008; chunks on their own +0.000; at 120 songs the judge 0.738 (val 0.749) | 2026-11-25 (1) |
 | `run_1145` | 11/29 | the regression sheet's base; pat-v2 guided harder; ps-v1 (stems and six stats), its raw draw | ps-v1 dropped (6 rows worse, the stems unused); the stats carry the long notes' length and chords, not the stairs (0.03 of 0.30) | 2026-11-29 (2) |
 | `run_1146` | 11/30 | the system without the loud bias (quiet bars); with 256 steps | | 2026-11-30 (1) |
-| `run_1147` | 11/30 | a blind pack to play: the system drawn with ps-v1 against the system, 6 val songs | | 2026-11-29 (2) |
+| `run_1147` | 11/30 | a blind pack to play: the system drawn with ps-v1 against the system, 6 val songs | the user: ps-v1 much the better (long notes, patterns, quiet parts) | 2026-11-29 (2) |
+| `run_1148` | 11/30 | ps-v1's system on 120 val songs, both trunks' judges; ps-v2 (the structure and reference channels), trained | | 2026-11-30 (2) |

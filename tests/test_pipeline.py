@@ -1047,6 +1047,23 @@ def test_stems_model_end_to_end(data: Path, tmp_path: Path, monkeypatch) -> None
                        "--epochs", "1", "--batch-pairs", "2", "--name", "st"]) == 0
     summary = json.loads((tmp_path / "judge" / "st" / "summary.json").read_text())
     assert summary["ai"]["songs"] == 2
+    # the structure and reference channels after the stems: cache, train, evaluate with passes
+    from scripts import structure_cache
+    with pytest.raises(SystemExit):                                               # needs --stems
+        train.main([*base, "--run", "sx", "--steps", "4", "--struct"])
+    assert structure_cache.main(["--cache", str(data / "cache"), "--manifest",
+                                 str(data / "manifest.csv"), "--workers", "1"]) == 0
+    feats = np.load(next((data / "cache" / "struct").glob("*.npy")))
+    assert feats.ndim == 2 and feats.shape[1] == 12
+    assert train.main([*base, "--run", "sx", "--steps", "4", "--stems", "--struct"]) == 0
+    assert load_denoiser(tmp_path / "sx" / "best.pt").config.n_mels == 165
+    sx = ["--ckpt", str(tmp_path / "sx" / "best.pt"), *common[2:]]
+    assert evaluate.main([*sx, "--split", "train", "--per-song", "--n", "2", "--lanes", "forward",
+                          "--copy-sections", "4", "--rest", "1"]) == 0
+    assert judge.main(["--ckpt", str(tmp_path / "sx" / "best.pt"), "--ai", str(run),
+                       "--manifest", str(data / "manifest.csv"), "--cache", str(data / "cache"),
+                       "--device", "cpu", "--out", str(tmp_path / "judge"), "--folds", "2",
+                       "--epochs", "1", "--batch-pairs", "2", "--name", "sx"]) == 0
 
 
 def test_find_audio_uses_the_name_on_disk(tmp_path: Path) -> None:

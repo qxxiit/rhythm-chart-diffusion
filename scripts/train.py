@@ -80,7 +80,7 @@ from torch.utils.data import DataLoader
 
 from src.data import chartstats
 from src.data.dataset import ChunkDataset
-from src.data.mel import N_MELS, STEM_BANDS
+from src.data.mel import N_MELS, STEM_BANDS, STRUCT_BANDS
 from src.data.style import MIN_MAPPER_CHARTS, build_vocab, encode, read_style, sizes
 from src.data.tokenizer import HOLD_START, MASK, PAD, TAP, grammar_violations
 from src.models.diffusion import (
@@ -175,8 +175,17 @@ def parse_args(argv=None) -> argparse.Namespace:
                     help="start from this checkpoint's weights and model config, step 0")
     ap.add_argument("--stems", action="store_true",
                     help="the 4 stems' features too (data/cache/stems): 80 + 64 audio channels")
+    ap.add_argument("--struct", action="store_true",
+                    help="with --stems: the 12 structure and 9 reference channels too "
+                         "(src/data/structure_input.py; data/cache/struct from "
+                         "scripts/structure_cache.py): 165 audio channels")
+    ap.add_argument("--ref-drop", type=float, default=0.3,
+                    help="--struct: the share of training chunks whose reference channels are "
+                         "left zero (the validation chunks always have theirs)")
     ap.add_argument("--wandb", default=None, help="wandb project name (optional)")
     a = ap.parse_args(argv)
+    if a.struct and not a.stems:
+        ap.error("--struct comes with --stems")
     if a.steps is None:
         a.steps = 3000 if a.overfit else 20000
     a.warmup = min(a.warmup, max(1, a.steps // 10))
@@ -407,16 +416,18 @@ def main(argv=None) -> int:
     # --- data ---
     if a.overfit:
         first = ChunkDataset(a.manifest, a.cache, ("train",), max_charts=a.overfit,
-                             fake_mel=a.fake_mel, stems=a.stems)
+                             fake_mel=a.fake_mel, stems=a.stems, struct=a.struct)
         keys = [c["key"] for c in first.charts]
         train_ds = ChunkDataset(a.manifest, a.cache, ("train",), keys=keys, window=a.window,
-                                fake_mel=a.fake_mel, stems=a.stems)
+                                fake_mel=a.fake_mel, stems=a.stems, struct=a.struct,
+                                ref_drop=a.ref_drop)
         val_ds = first
     else:
         train_ds = ChunkDataset(a.manifest, a.cache, ("train",), max_charts=a.max_charts,
-                                window=a.window, fake_mel=a.fake_mel, stems=a.stems)
+                                window=a.window, fake_mel=a.fake_mel, stems=a.stems,
+                                struct=a.struct, ref_drop=a.ref_drop)
         val_ds = ChunkDataset(a.manifest, a.cache, ("val",),           # always the fixed chunks
-                              fake_mel=a.fake_mel, stems=a.stems)
+                              fake_mel=a.fake_mel, stems=a.stems, struct=a.struct)
         keys = None
     vocab, null, spec, stats_null = None, None, None, None
     saved = None
@@ -492,7 +503,7 @@ def main(argv=None) -> int:
                             num_workers=a.num_workers)
 
     # --- model ---
-    n_mels = N_MELS + (STEM_BANDS if a.stems else 0)
+    n_mels = N_MELS + (STEM_BANDS if a.stems else 0) + (STRUCT_BANDS if a.struct else 0)
     if saved is not None:                  # the run's own shape (--init: the stems may widen it)
         config = DenoiserConfig(**{**saved["config"], "n_mels": n_mels,
                                    **({"dropout": a.dropout} if a.init else {}),

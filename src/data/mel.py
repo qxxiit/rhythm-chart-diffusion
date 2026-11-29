@@ -50,6 +50,7 @@ SILENCE = float(np.log(EPS))
 FRAMES_PER_CELL = 4
 STD_FLOOR = 0.1                 # a band that never moves (a low-pass mp3) is not amplified
 STEM_BANDS = 64                 # scripts/stems.py: 4 stems x 16 bands, after the 80 of the mix
+STRUCT_BANDS = 21               # src/data/structure_input.py: 12 structure + 9 reference channels
 
 
 def _hz_to_mel(f):
@@ -149,11 +150,16 @@ class MelStore:
     norm="none"   raw log(x + 1e-6), for plots and checks
     """
 
-    def __init__(self, cache: str | Path, norm: str = "song", stems: bool = False):
+    def __init__(self, cache: str | Path, norm: str = "song", stems: bool = False,
+                 struct: bool = False):
         if norm not in ("song", "none"):
             raise ValueError(f"unknown norm {norm!r}")
+        if struct and not stems:
+            raise ValueError("the structure channels come after the stems: stems=True too")
         self.dir = Path(cache) / "logmel"
         self.stems_dir = Path(cache) / "stems" if stems else None
+        self.struct_dir = Path(cache) / "struct" if struct else None   # scripts/structure_cache.py
+        self._struct: dict[str, np.ndarray] = {}
         self.norm = norm
         self.audio_of: dict[str, str] = {}
         index = self.dir / "index.csv"
@@ -165,10 +171,13 @@ class MelStore:
 
     @property
     def channels(self) -> int:
-        return N_MELS + (STEM_BANDS if self.stems_dir is not None else 0)
+        return N_MELS + (STEM_BANDS if self.stems_dir is not None else 0) \
+            + (STRUCT_BANDS if self.struct_dir is not None else 0)
 
     def has(self, key: str) -> bool:
         if key not in self.audio_of:
+            return False
+        if self.struct_dir is not None and not (self.struct_dir / f"{key}.npy").exists():
             return False
         return self.stems_dir is None or (self.stems_dir / f"{self.audio_of[key]}.json").exists()
 
@@ -208,7 +217,13 @@ class MelStore:
         y = on_grid(feats, times)
         if self.norm == "song":
             y = (y - s_mean) / s_std
-        return np.concatenate([x, y], axis=1)
+        if self.struct_dir is None:
+            return np.concatenate([x, y], axis=1)
+        if key not in self._struct:
+            self._struct[key] = np.load(self.struct_dir / f"{key}.npy")
+        from src.data.structure_input import struct_frames      # (it imports the tokenizer)
+        z = struct_frames(self._struct[key], start_row, n_rows, FRAMES_PER_CELL)
+        return np.concatenate([x, y, z], axis=1)
 
     def chart(self, key: str, timing_points, cell_offset: int, n_rows: int) -> np.ndarray:
         """The whole chart: rows 0 .. n_rows - 1 (n_rows may run past the song)."""
@@ -218,6 +233,7 @@ class MelStore:
         state = self.__dict__.copy()
         state["_open"] = {}
         state["_stems"] = {}
+        state["_struct"] = {}
         return state
 
 
@@ -253,12 +269,19 @@ class FakeMelStore:
         return state
 
 
-def open_mel(cache: str | Path, fake: bool = False, norm: str = "song", stems: bool = False):
+def open_mel(cache: str | Path, fake: bool = False, norm: str = "song", stems: bool = False,
+             struct: bool = False):
     """The store a model reads: stems=True for a model with N_MELS + STEM_BANDS channels
-    (reads_stems); the fake store has no stems."""
+    (reads_stems), struct=True for one with the STRUCT_BANDS after them (store_for gives both
+    from a checkpoint's channels); the fake store has neither."""
     if fake and stems:
         raise ValueError("the fake mel has no stems")
-    return FakeMelStore(cache) if fake else MelStore(cache, norm=norm, stems=stems)
+    return FakeMelStore(cache) if fake else MelStore(cache, norm=norm, stems=stems, struct=struct)
+
+
+def store_for(n_mels: int) -> dict:
+    """open_mel's stems and struct for a model that reads n_mels channels (80, 144 or 165)."""
+    return {"stems": n_mels > N_MELS, "struct": n_mels > N_MELS + STEM_BANDS}
 
 
 def reads_stems(model) -> bool:

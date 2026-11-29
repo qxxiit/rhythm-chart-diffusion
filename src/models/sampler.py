@@ -60,6 +60,7 @@ import numpy as np
 import torch
 
 from src.data.beat_grid import from_timing_points
+from src.data.structure_input import STRUCT_CH, lag_rows, ref_rows
 from src.data.tokenizer import (
     BAR,
     BEATS_PER_CHUNK,
@@ -1030,7 +1031,7 @@ def loudness_bias(mel: np.ndarray, n_cells: int, n_rows: int, loud_bias: float,
     n_bars = n_cells // BAR
     if loud_bias == 0 or n_bars < 2:
         return out
-    frames = np.asarray(mel, dtype=np.float64)[:n_bars * BAR * 4]
+    frames = np.asarray(_audio(mel), dtype=np.float64)[:n_bars * BAR * 4]
     loud = frames.reshape(n_bars, BAR * 4, -1).mean(axis=(1, 2))
     z = np.clip((loud - loud.mean()) / (loud.std() + 1e-9), -LOUD_CLIP, LOUD_CLIP)
     if side == "quiet":
@@ -1047,7 +1048,7 @@ def onset_strength(mel: np.ndarray, n_rows: int) -> np.ndarray:
     largest over the row's frames, then the larger of the row and the next one (audio
     onsets peak about 18 ms after the note times, DECISIONS 2026-09-27); 0 past the audio."""
     fpc = 4
-    x = np.asarray(mel, dtype=np.float64)
+    x = np.asarray(_audio(mel), dtype=np.float64)
     m = min(n_rows, len(x) // fpc)
     out = np.zeros(n_rows)
     if m < 2:
@@ -2614,14 +2615,41 @@ def _song_frames(model, mel: np.ndarray, n_rows: int,
     audio; the bars' audio similarity over the first n_cells_for_ssm cells, or None)."""
     device = next(model.parameters()).device
     frames = np.asarray(mel, dtype=np.float32)
+    n_audio = len(frames)
     need = n_rows * model.config.frames_per_cell
     if len(frames) < need:                                          # past the audio: silence
         fill = frames.min() if frames.size else 0.0
         frames = np.concatenate([frames, np.full((need - len(frames), frames.shape[1]), fill,
                                                  dtype=np.float32)])
     n_bars = n_cells_for_ssm // BAR
-    s_audio = ssm_audio(frames, n_bars) if n_bars >= 2 else None
+    s_audio = ssm_audio(_audio(frames), n_bars) if n_bars >= 2 else None
+    if frames.shape[1] > N_SOUND:                                   # the reference: ref_fill's
+        frames = frames.copy()
+        frames[:, N_SOUND + STRUCT_CH:] = 0.0
+        frames[n_audio:, N_SOUND:] = 0.0                            # past the audio: no place
     return torch.as_tensor(frames[:need], device=device), s_audio
+
+
+N_SOUND = 144                    # the mix's bands and the stems': what the audio measures read
+
+
+def _audio(mel):
+    """The sound's channels of a song's frames (the mix, the stems): a model with the
+    structure and reference channels after them (src/data/structure_input.py) has its loudness,
+    onsets and bar similarity measured on the sound alone, as a model without them."""
+    return mel[:, :N_SOUND] if mel.shape[1] > N_SOUND else mel
+
+
+def ref_fill(frames: torch.Tensor, song: np.ndarray, lo: int, hi: int, r: int = 4) -> None:
+    """For a model with reference channels: the frames of the token rows [lo, hi) get, in place,
+    what the song has now where their music was heard before (structure_input.ref_rows; the lag
+    is in the structure channels). A model without them: nothing."""
+    if frames.shape[1] <= N_SOUND or hi <= lo:
+        return
+    struct = frames[lo * r:hi * r:r, N_SOUND:N_SOUND + STRUCT_CH].cpu().numpy()
+    ref = ref_rows(song, lag_rows(struct), lo, hi)
+    frames[lo * r:hi * r, N_SOUND + STRUCT_CH:] = torch.as_tensor(
+        np.repeat(ref, r, axis=0), device=frames.device)
 
 
 def _row_times(timing_points, cell_offset: int, n_rows: int) -> np.ndarray:
@@ -2781,6 +2809,7 @@ def post_song(model, tokens: np.ndarray, mel: np.ndarray, s: float, timing_point
     frames, s_audio = _song_frames(model, mel, len(song), n_cells if copy_bias is not None
                                    or carry is not None or sections is not None
                                    or alike is not None or light_alike else 0)
+    ref_fill(frames, song, 0, len(song), base.config.frames_per_cell)
     beat_len = _beat_len_fn(timing_points, cell_offset)
     auto_hold, auto_gap = hold_rules(s)
     min_hold = auto_hold if min_hold is None else min_hold
@@ -3051,6 +3080,7 @@ def generate_song(model, mel: np.ndarray, s: float, timing_points, cell_offset: 
               "row_empty_bias": None if row_bias is None else row_bias[row0:row0 + L],
               "row_onset_bias": None if row_onset is None else row_onset[row0:row0 + L],
               "schedule": schedule}
+        ref_fill(frames, song, row0, row0 + L, r)
         window_mel = frames[row0 * r:(row0 + L) * r]
         if select is None or select_k <= 1:
             song[row0:row0 + L] = sample_window(model, song[row0:row0 + L], window_mel, s,
@@ -3076,6 +3106,7 @@ def generate_song(model, mel: np.ndarray, s: float, timing_points, cell_offset: 
             if last:
                 break
             row0 += stride
+    ref_fill(frames, song, 0, len(song), r)
     auto_hold, auto_gap = hold_rules(s)
     min_hold = auto_hold if min_hold is None else min_hold
     release_gap = auto_gap if release_gap is None else release_gap

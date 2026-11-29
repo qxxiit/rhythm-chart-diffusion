@@ -28,7 +28,8 @@ from torch.utils.data import Dataset
 
 from src.data.beat_grid import from_timing_points
 from src.data.cache import FRAMES_PER_CELL, N_MELS, read_manifest
-from src.data.mel import open_mel
+from src.data.mel import STEM_BANDS, open_mel
+from src.data.structure_input import STRUCT_CH, lag_rows, ref_rows
 from src.data.tokenizer import BAR, BEATS_PER_CHUNK, PAD, D, L
 
 
@@ -41,12 +42,16 @@ class ChunkDataset(Dataset):
            "start": long []}  (start = token row of the window's row 0; mel [1536, 144] with
            stems=True: the charts whose audio has no stems yet are left out)
            + "genre", "mapper": long [] with style; + "stats": long [n_stats] with stats
+    struct=True (with stems): mel [1536, 165], the structure channels of the window's bars
+    (data/cache/struct, scripts/structure_cache.py) and the reference channels filled from the
+    chart's own earlier bars (structure_input.ref_rows), left zero ref_drop of the time.
     Each chunk appears once per epoch. Mel files are memory-mapped, not loaded.
     """
 
     def __init__(self, manifest: Path, cache: Path, splits=("train",), *,
                  keys: list[str] | None = None, max_charts: int | None = None,
                  window: str = "chunk", fake_mel: bool = False, stems: bool = False,
+                 struct: bool = False, ref_drop: float = 0.0,
                  style: dict[str, tuple[int, int]] | None = None,
                  null_style: tuple[int, int] = (0, 0),
                  stats: dict[str, tuple[int, ...]] | None = None,
@@ -62,7 +67,8 @@ class ChunkDataset(Dataset):
             wanted = set(keys)
             rows = [r for r in rows if r["key"] in wanted]
         self.tok_dir = Path(cache) / "tokens"
-        self.mel = open_mel(cache, fake=fake_mel, stems=stems)
+        self.mel = open_mel(cache, fake=fake_mel, stems=stems, struct=struct)
+        self.struct, self.ref_drop = struct, ref_drop
         rows = [r for r in rows if (self.tok_dir / f"{r['key']}.npz").exists()
                 and self.mel.has(r["key"])]
         if max_charts is not None:
@@ -116,6 +122,13 @@ class ChunkDataset(Dataset):
         part = chart["rows"][start:start + L]
         x0[:len(part)] = part
         frames = self.mel.frames(chart["key"], self._grid(ci), chart["cell_offset"], start, L)
+        if self.struct and not (self.ref_drop and float(torch.rand(())) < self.ref_drop):
+            frames = np.array(frames, dtype=np.float32)
+            a = N_MELS + STEM_BANDS
+            r = FRAMES_PER_CELL
+            lags = lag_rows(frames[::r, a:a + STRUCT_CH])
+            ref = ref_rows(chart["rows"], lags, start, start + L)
+            frames[:, a + STRUCT_CH:] = np.repeat(ref, r, axis=0)
         b = chart["b"][c] if start == c * L else self._beat_len(ci, start)
         item = {
             "x0": torch.from_numpy(x0),

@@ -69,7 +69,7 @@ import torch
 
 from src.data.beat_grid import from_timing_points
 from src.data.cache import read_manifest
-from src.data.mel import N_MELS, open_mel
+from src.data.mel import N_MELS, open_mel, store_for
 from src.data.tokenizer import (
     BAR,
     BEATS_PER_CHUNK,
@@ -252,7 +252,7 @@ class Songs:
             runs.append((label_of(path, a.ai), rows, charts))
             self.labels.append(runs[-1][0])
         self.store = open_mel(a.cache, fake=a.fake_mel,       # a stems model reads its stems
-                              stems=checkpoint_n_mels(a.ckpt) > N_MELS)
+                              **store_for(checkpoint_n_mels(a.ckpt)))
         keys = [k for k in ai_rows if k in ai_charts and k in man                # every song of
                 and (a.cache / "tokens" / f"{k}.npz").exists() and self.store.has(k)]  # the run
         if a.limit:
