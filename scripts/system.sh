@@ -18,7 +18,7 @@
 #   --lane-inner-temp 0.5 --lane-unit 24"), OUT (where the paths and logs go, outputs/system),
 #   SONGS (a file of chart keys: only those charts, evaluate.py --keys-file; with N 0),
 #   DRAWX (flags after the draw's, the later one winning: a candidate's, e.g. "--loud-bias 0"),
-#   FROM (a draw's run directory: no draw, the passes on it), RESTS and CHORDS (those passes'
+#   FROM (a draw's run directory: no draw, the passes on it), RESTS, REUSE and CHORDS (those passes'
 #   flags in place of the system's: a candidate's).
 # The draw and the final run are written where evaluate.py writes them (CKPT's directory); the
 # final run's path is in OUT/SPLIT_nN.path, the logs beside it. 120 songs take
@@ -49,8 +49,8 @@ fi
 DRAW="--lanes forward --refine 2 --loud-bias 0.1 --onset-bias 1 --onset-taper 2.7,5,0.35 \
 --schedule cosine --sample-seed $SEED --select-judge $JUDGE --select-k 4 --hold-bias 0.2"
 RESTS=${RESTS:---rest 1 --light 0.5 --light-alike --fill-holes 0.5 --rest-max-run 8}
-REUSE="--carry-rhythm 0 --carry-keep --carry-holds 1 --copy-bias 0 --copy-min-lag 8 \
---copy-sections 4 --section-keep --section-back --alike 2 --alike-keep 4"
+REUSE=${REUSE:---carry-rhythm 0 --carry-keep --carry-holds 1 --copy-bias 0 --copy-min-lag 8 \
+--copy-sections 4 --section-keep --section-back --alike 2 --alike-keep 4}
 HOLDS="--hold-share oracle --hold-up --ln-tidy 0.5"
 CHORDS=${CHORDS:---strong-chords 1 --chord-cap 2}
 JACKS="--untangle --untangle-move --untangle-grades --untangle-insane"

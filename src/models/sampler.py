@@ -509,6 +509,7 @@ def forward_lanes(model, song: np.ndarray, frames: torch.Tensor, s: float, beat_
         w0 = int(np.clip(row - past, 0, len(song) - L))
         x = song[w0:w0 + L].astype(np.int64).copy()
         x[waiting[w0:w0 + L]] = MASK
+        ref_fill(frames, song, w0, w0 + L, fpc)         # the reference: the lanes as they are now
         probs = denoiser_probs(model, x, frames[w0 * fpc:(w0 + L) * fpc], s, beat_len(w0))
         p = probs[row - w0]
         t = unit_temperature(song, row, temperature, inner_temperature, unit)
@@ -558,6 +559,7 @@ def refine_lanes(model, song: np.ndarray, frames: torch.Tensor, s: float, beat_l
                 x = song[w0:w0 + L].astype(np.int64).copy()
                 for row, free, _ in todo:
                     x[row - w0, free] = MASK
+                ref_fill(frames, song, w0, w0 + L, fpc)
                 probs = denoiser_probs(model, x, frames[w0 * fpc:(w0 + L) * fpc], s, beat_len(w0))
                 for row, free, n in todo:
                     p = probs[row - w0]

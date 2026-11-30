@@ -21,6 +21,8 @@ only (no model). The rows, and the complaint each stands for:
     the loudest 20% bars' notes over the median bar (11/29: the drops easy)
     bars of 3+ onsets mostly off the beat, SR under 2 (11/27); onsets finer than the 1/4 grid
     onsets on a stem's onset: vocals, drums (11/28: follow the vocals)
+    beats with a note on them, chord rows, rows of 3+ notes (11/30: a note on every beat, too
+        many 3- and 4-note chords, on new songs)
     long notes: the head and the release on a sound (11/17, 11/29: no context)
     distinct one-beat patterns a 100 beats (11/29: monotonous)
 """
@@ -134,6 +136,9 @@ def measure(t: np.ndarray, s: Song, sr: float) -> dict[str, float]:
     # drops, off-beat bars, finer onsets, variety
     pos = rows % D
     m["n_on"] = len(rows)
+    m["n_chord"], m["n_chord3"] = int((cnt >= 2).sum()), int((cnt >= 3).sum())
+    m["n_beats"] = int((rows[-1] - rows[0]) // D + 1)
+    m["n_beats_hit"] = len(set((rows[pos == 0] // D).tolist()))
     m["n_finer"] = int((~np.isin(pos, (0, 3, 6, 9, 4, 8))).sum())
     bar = rows[rows < s.nb * BAR] // BAR
     tot = np.bincount(bar, minlength=s.nb)
@@ -172,6 +177,9 @@ POOLED = [("fast: one-hand chord -> the other hand's / 1,000", "n_swap", "n_fast
           ("fast: a hand to the other / 1,000", "n_other_hand", "n_fast", 1000),
           ("fast: jacks / 1,000", "n_jack", "n_fast", 1000),
           ("onsets finer than the 1/4 grid", "n_finer", "n_on", 1),
+          ("beats with a note on them", "n_beats_hit", "n_beats", 1),
+          ("chord rows", "n_chord", "n_on", 1),
+          ("rows of 3+ notes", "n_chord3", "n_on", 1),
           ("SR < 2: bars of 3+ onsets mostly off the beat", "n_offbars", "n_bars3", 1),
           ("onsets on a vocal onset", "n_vocal", "n_stem_on", 1),
           ("onsets on a drum onset", "n_drum", "n_stem_on", 1),
