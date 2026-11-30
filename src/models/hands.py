@@ -122,3 +122,43 @@ def drop_chords(song: np.ndarray, n_cells: int, bar_loud: np.ndarray, strength: 
         on[r, k] = True
         added += 1
     return added
+
+
+BIG_SHARE = ((1.6, 0.0), (2.0, 0.007), (3.0, 0.063), (4.0, 0.104), (5.0, 0.13))
+"""Rows of 3+ notes among the onset rows of the human charts by SR (val, 240 songs: 0 under SR
+1.6, 0.007 at 1.6-2.5, 0.063 at 2.5-3.5, 0.104 at 3.5-4.5), interpolated."""
+
+
+def big_share(sr: float) -> float:
+    xs, ys = zip(*BIG_SHARE)
+    return float(np.interp(sr, xs, ys))
+
+
+def thin_chords(song: np.ndarray, n_cells: int, strength: np.ndarray, share: float) -> int:
+    """Rows of 3+ notes are kept on the strongest sounds up to `share` of the onset rows; the
+    others lose taps down to 2 notes (a long note's start stays; the tap dropped is the one
+    whose lane has the nearest onset before or after, so the row leans away from a jack). In
+    place; returns the notes taken out. The user, 11/30, of new songs' charts: too many 3- and
+    4-note chords (SR 4: 0.22-0.24 of the rows against the human charts' 0.10)."""
+    on = _onsets(song[:n_cells])
+    rows = np.flatnonzero(on.any(axis=1))
+    big = [int(r) for r in rows if on[r].sum() >= 3]
+    keep = int(round(share * len(rows)))
+    big.sort(key=lambda r: -float(strength[r]) if r < len(strength) else 0.0)
+    out = 0
+    for r in big[keep:]:
+        while on[r].sum() > 2:
+            taps = [k for k in range(K) if song[r, k] == TAP]
+            if not taps:
+                break
+
+            def near(k: int) -> int:
+                lo, hi = max(r - 2 * D, 0), min(r + 2 * D + 1, n_cells)
+                d = [abs(q - r) for q in range(lo, hi) if q != r and on[q, k]]
+                return min(d) if d else 10 ** 6
+
+            k = min(taps, key=lambda k: (near(k), k))
+            song[r, k] = EMPTY
+            on[r, k] = False
+            out += 1
+    return out

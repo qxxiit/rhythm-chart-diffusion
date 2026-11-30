@@ -52,3 +52,19 @@ def test_the_loudest_bars_take_chords_on_the_strong_beats():
     for r, k in new:                                               # the other hand
         assert (k >= 2) != (np.flatnonzero(song[r])[0] >= 2)
     assert len(grammar_violations(out)) == 0
+
+
+def test_rows_of_three_are_kept_on_the_strongest_sounds():
+    from src.models.hands import big_share, thin_chords
+    rows = {r: (0, 1, 2) for r in range(0, 4 * BAR, 12)}             # 16 rows of 3
+    song = _song(rows)
+    song[24, 3] = TAP                                                # one of 4
+    strength = np.zeros(len(song)); strength[[0, 48]] = 9.0
+    out = song.copy()
+    removed = thin_chords(out, len(out), strength, share=2 / 16)
+    sizes = np.isin(out, (TAP,)).sum(1)
+    assert sizes[0] == 3 and sizes[48] == 3                          # the two strongest stay
+    assert (sizes[sizes > 0] <= 3).all() and (sizes[[12, 24, 36]] == 2).all()
+    assert removed == 14 + 1
+    assert len(grammar_violations(out)) == 0
+    assert big_share(1.3) == 0 and 0.06 < big_share(3.0) < 0.07 and big_share(4.0) > 0.1

@@ -62,7 +62,7 @@ from src.data.structure_input import bar_features, struct_frames
 from src.data.tokenizer import BAR, D, K, L, decode, grammar_violations, make_metas
 from src.models.diffusion import load_denoiser, pick_device
 from src.models.judge import stable_hash
-from src.models.hands import drop_chords, hand_swap
+from src.models.hands import big_share, drop_chords, hand_swap, thin_chords
 from src.models.sampler import (PAD, Styled, _beat_len_fn, _song_frames, copy_sections,
                                 generate_song, hold_rules, post_song)
 from src.models.select import WindowJudge
@@ -111,7 +111,7 @@ def parse_args(argv=None) -> argparse.Namespace:
                          "chart's span)")
     ap.add_argument("--unify", action=argparse.BooleanOptionalAction, default=True,
                     help="a section that comes back 16+ bars later (a chorus) takes the chart of "
-                         "the one with more notes, whole (unify_sections; not in the system)")
+                         "the one before it, whole (unify_sections; not in the system)")
     ap.add_argument("--hands", action=argparse.BooleanOptionalAction, default=True,
                     help=f"from SR {HANDS_SR:g}: runs of split chords swap hands (12 34 12 ...) and "
                          f"the loudest 20%% bars take {DROP_GAIN:.0%} more notes, chords on the "
@@ -254,7 +254,10 @@ def unify_sections(model, tokens: np.ndarray, mel, sr: float, tps, cell_offset: 
     as the human charts do half the time): the user, 11/28, of two new songs' level-3
     charts: the choruses are not the same and their difficulty uneven (공주열차's second
     chorus took the first's rhythm in 5% of its bars, the third the second's in 7%, 10.7
-    against 7.5 and 7.7 against 11.5 onset rows a bar). The tokens as post_song gives them
+    against 7.5 and 7.7 against 11.5 onset rows a bar). From 12/1 the section that comes back
+    takes the chart of the one before it (keep and back off), not the denser of the two: taking
+    the denser put a note on more beats and more chords in the whole song (FIRE BIRD at SR 4:
+    beats with a note 0.78 -> 0.87, chord rows 0.60 -> 0.67, 9% more notes). The tokens as post_song gives them
     ([n_chunks, L, K]); returns (a new array, the bars that took another's notes). The model
     sees the stats the passes saw (post_song's Styled)."""
     if stats is not None:
@@ -265,7 +268,7 @@ def unify_sections(model, tokens: np.ndarray, mel, sr: float, tps, cell_offset: 
                            np.full((L, K), PAD, dtype=np.int64)])
     frames, s_audio = _song_frames(model, mel, len(song), n_cells)
     bars = copy_sections(model, song, frames, sr, _beat_len_fn(tps, cell_offset), n_cells,
-                         s_audio, bias=UNIFY_BIAS, keep_notes=True, back=True,
+                         s_audio, bias=UNIFY_BIAS, keep_notes=False, back=False,
                          min_lag=UNIFY_LAG, release_gap=release_gap, density=float("inf"))
     return song[:-L].reshape(np.shape(tokens)).astype(np.int8), bars
 
@@ -350,14 +353,27 @@ def from_osz(osz: Path, into: Path) -> tuple[Path, Path, dict]:
     raise ValueError(f"{osz}: no .osu with red lines and its audio file")
 
 
+def chord_median(table: dict, sr: float, width: float = 0.3) -> float:
+    """The median chord share of the train charts within width of SR sr (nan: no such stat)."""
+    v = [r["chord_share"] for r in table.values() if r.get("split") == "train"
+         and "chord_share" in r and np.isfinite(r["chord_share"]) and abs(r["sr"] - sr) <= width]
+    return float(np.median(v)) if v else float("nan")
+
+
 def sample_stats(table: dict, sr: float, max_ln: float, seed: int, i: int,
                  song: str = "") -> tuple[str, dict]:
     """A human train chart's stats near SR sr whose long notes are at most max_ln of onsets
-    (seeded by the song too, so the songs do not all take the same chart)."""
+    (seeded by the song too, so the songs do not all take the same chart). Its chord share is
+    brought down to the median of the train charts at that SR when over it: a chart drawn at
+    random can ask for chords on two rows of three (0.63-0.70 for three of six songs at SR 4,
+    11/30), which is a style of some songs and not of any song."""
     for t in range(200):
         key, wanted = chartstats.sample(table, sr,
                                         np.random.default_rng([seed, stable_hash(song), i, t]))
         if np.isfinite(wanted.get("hold_share", np.nan)) and wanted["hold_share"] <= max_ln:
+            med = chord_median(table, sr)
+            if np.isfinite(med) and np.isfinite(wanted.get("chord_share", np.nan)):
+                wanted = {**wanted, "chord_share": min(wanted["chord_share"], med)}
             return key, wanted
     raise ValueError(f"no train chart near SR {sr} with long notes at most {max_ln}")
 
@@ -531,6 +547,11 @@ def main(argv: list[str] | None = None) -> int:
         if a.unify:
             tokens, unified = unify_sections(model, tokens, mel, sr, tps, cell_offset, n_cells,
                                              stats=buckets, release_gap=p.release_gap)
+        thinned = 0
+        if a.hands:
+            flat = np.asarray(tokens).reshape(-1, K).copy()
+            thinned = thin_chords(flat, n_cells, row_strength, big_share(sr))
+            tokens = flat.reshape(np.shape(tokens))
         bad = len(grammar_violations(tokens))
         chart = decode(tokens, make_metas(tps, cell_offset, len(tokens), sr))
         chart.audio_filename = audio_name
@@ -551,6 +572,7 @@ def main(argv: list[str] | None = None) -> int:
               f"{f', {n_span - len(chart.notes)} in quiet parts in another tempo left out' if n_span > len(chart.notes) else ''}"
               f"{f', {swapped} chord rows swapping hands, {added} notes added in the loudest bars' if swapped or added else ''}"
               f"{f', {unified} bars of sections that come back unified' if unified else ''}"
+              f"{f', {thinned} notes out of rows of 3+' if thinned else ''}"
               f" -> {path.name}")
     osz = out / f"{stem}.osz"
     with zipfile.ZipFile(osz, "w", zipfile.ZIP_DEFLATED) as z:
