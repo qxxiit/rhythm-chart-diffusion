@@ -11,6 +11,7 @@
 #   sys     (~1 h 30 min) ps-v2's system (outputs/sys_ps2b)
 #   passes  (~15 min) the same without the copy passes (copy_bars, copy_sections): sys_ps2b_nocopy
 #   judges  (~1 h 40 min) both by full-v4's and ps-v1's trunks, full and taps
+#   refcheck (~3 min) does ps-v2 read its reference (validation CE with it at zero)
 #   table   (~2 min) results_1151*.md
 # All: for p in pack so1 sys passes judges table; do sh experiments/runs/run_1151.sh $p; done
 set -ex
@@ -40,12 +41,23 @@ pack)
         --keys-file $O/songs_1201b.txt --tag 1201b --seed 12012 --out $O
     ;;
 so1)
-    [ -f outputs/sys_ps1_so1/val_n40.path ] || CKPT=$P1 OUT=outputs/sys_ps1_so1 \
-        DRAWX="--hold-bias 0 --sr-offset 1" EXTRA="--sr-offset 1" sh scripts/system.sh val 40
+    [ -f outputs/sys_ps1_so1/val_n40.path ] && { echo "SR + 1 is there"; exit 0; }
+    f=outputs/sys_ps1_so1/val_n40_draw.path          # the passes take the SR itself
+    if [ -f $f ]; then
+        CKPT=$P1 OUT=outputs/sys_ps1_so1 FROM="$(cat $f)" CHORDS="$NC" sh scripts/system.sh val 40
+    else
+        CKPT=$P1 OUT=outputs/sys_ps1_so1 DRAWX="--hold-bias 0 --sr-offset 1" CHORDS="$NC" \
+            sh scripts/system.sh val 40
+    fi
     ;;
 sys)
     [ -f outputs/sys_ps2b/val_n120.path ] && { echo "ps-v2's system is there"; exit 0; }
-    CKPT=$P2 OUT=outputs/sys_ps2b DRAWX="--hold-bias 0" CHORDS="$NC" sh scripts/system.sh val 120
+    f=outputs/sys_ps2b/val_n120_draw.path            # the draw's directory has run_1149's name:
+    if [ -f $f ]; then                               # that one renamed _before0138, this merged
+        CKPT=$P2 OUT=outputs/sys_ps2b FROM="$(cat $f)" CHORDS="$NC" sh scripts/system.sh val 120
+    else
+        CKPT=$P2 OUT=outputs/sys_ps2b DRAWX="--hold-bias 0" CHORDS="$NC" sh scripts/system.sh val 120
+    fi
     ;;
 passes)
     draw=outputs/sys_ps2b/val_n120_draw.path
@@ -63,6 +75,9 @@ judges)
         [ -f $J/p1_$m/summary.json ] || $JUDGE --ckpt $P1 --ai $r --name p1_$m
         [ -f $J/s1_$m/summary.json ] || $JUDGE --ckpt $P4 --ai $r --name s1_$m
     done
+    ;;
+refcheck)
+    python scripts/ref_check.py --ckpt $P2 --out $D/results_1151_refcheck.md
     ;;
 table)
     runs="$(cat $D/mbh.path)"; names="system"
@@ -87,6 +102,6 @@ table)
     done
     ;;
 *)
-    echo "phases: pack so1 sys passes judges table"; exit 2
+    echo "phases: pack so1 sys passes refcheck judges table"; exit 2
     ;;
 esac

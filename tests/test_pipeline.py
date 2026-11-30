@@ -1057,6 +1057,12 @@ def test_stems_model_end_to_end(data: Path, tmp_path: Path, monkeypatch) -> None
     assert feats.ndim == 2 and feats.shape[1] == 12
     assert train.main([*base, "--run", "sx", "--steps", "4", "--stems", "--struct"]) == 0
     assert load_denoiser(tmp_path / "sx" / "best.pt").config.n_mels == 165
+    from scripts import ref_check
+    assert ref_check.main(["--ckpt", str(tmp_path / "sx" / "best.pt"), "--manifest",
+                           str(data / "manifest.csv"), "--cache", str(data / "cache"),
+                           "--batches", "1", "--device", "cpu",
+                           "--out", str(tmp_path / "ref_check.md")]) == 0
+    assert "reference at zero" in (tmp_path / "ref_check.md").read_text()
     sx = ["--ckpt", str(tmp_path / "sx" / "best.pt"), *common[2:]]
     assert evaluate.main([*sx, "--split", "train", "--per-song", "--n", "2", "--lanes", "forward",
                           "--copy-sections", "4", "--rest", "1"]) == 0
