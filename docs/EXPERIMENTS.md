@@ -130,5 +130,6 @@ Phase 1 (the AR baselines) is on hold since 2026-09-30 (MASTERPLAN).
 - 2026-11-28 (1) · The user plays two new songs; what val says of the same points
 - 2026-11-29 (1) · The four old complaints now; chord streams that swap hands, the drops
 - 2026-11-29 (2) · The week the freeze moved by: the sheet, pat-v2 guided harder, ps-v1 (predictions, results)
-- 2026-11-30 (1) · The quiet bars without the loud bias; 256 steps (predictions)
-- 2026-11-30 (2) · ps-v1 played: it goes on; a model that knows the song's structure (predictions)
+- 2026-11-30 (1) · The quiet bars without the loud bias; 256 steps (predictions, results)
+- 2026-11-30 (2) · ps-v1 played: it goes on; a model that knows the song's structure (predictions, results)
+- 2026-11-30 (3) · ps-v2 drawn; ps-v1's empty stretches and chords (predictions)

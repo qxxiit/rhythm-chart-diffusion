@@ -17,7 +17,9 @@
 #   drawn again in units: "--relane --lanes forward --refine 2 --lane-temp 1
 #   --lane-inner-temp 0.5 --lane-unit 24"), OUT (where the paths and logs go, outputs/system),
 #   SONGS (a file of chart keys: only those charts, evaluate.py --keys-file; with N 0),
-#   DRAWX (flags after the draw's, the later one winning: a candidate's, e.g. "--loud-bias 0").
+#   DRAWX (flags after the draw's, the later one winning: a candidate's, e.g. "--loud-bias 0"),
+#   FROM (a draw's run directory: no draw, the passes on it), RESTS and CHORDS (those passes'
+#   flags in place of the system's: a candidate's).
 # The draw and the final run are written where evaluate.py writes them (CKPT's directory); the
 # final run's path is in OUT/SPLIT_nN.path, the logs beside it. 120 songs take
 # about 1 h 30 min on the MacBook (M-series, MPS). Then, for a playtest pack:
@@ -46,11 +48,11 @@ if [ -n "$SONGS" ]; then
 fi
 DRAW="--lanes forward --refine 2 --loud-bias 0.1 --onset-bias 1 --onset-taper 2.7,5,0.35 \
 --schedule cosine --sample-seed $SEED --select-judge $JUDGE --select-k 4 --hold-bias 0.2"
-RESTS="--rest 1 --light 0.5 --light-alike --fill-holes 0.5 --rest-max-run 8"
+RESTS=${RESTS:---rest 1 --light 0.5 --light-alike --fill-holes 0.5 --rest-max-run 8}
 REUSE="--carry-rhythm 0 --carry-keep --carry-holds 1 --copy-bias 0 --copy-min-lag 8 \
 --copy-sections 4 --section-keep --section-back --alike 2 --alike-keep 4"
 HOLDS="--hold-share oracle --hold-up --ln-tidy 0.5"
-CHORDS="--strong-chords 1 --chord-cap 2"
+CHORDS=${CHORDS:---strong-chords 1 --chord-cap 2}
 JACKS="--untangle --untangle-move --untangle-grades --untangle-insane"
 MIRROR="--mirror-bars --mirror-shares 0.034,0.049,0.062"
 LAST="--snap-releases 2"
@@ -71,7 +73,11 @@ sharded() {             # NAME FLAGS...: SHARDS processes, merged; the run's pat
 }
 
 tag=${SPLIT}_n$N
-sharded ${tag}_draw $DRAW $DRAWX
+if [ -n "${FROM:-}" ]; then
+    echo "$FROM" > $O/${tag}_draw.path
+else
+    sharded ${tag}_draw $DRAW $DRAWX
+fi
 sharded $tag --from-charts "$(cat $O/${tag}_draw.path)" $RESTS $REUSE $HOLDS $CHORDS $JACKS \
     $MIRROR $LAST $DENSE $EXTRA
 echo "the system's charts: $(cat $O/$tag.path)"
