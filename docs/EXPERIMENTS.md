@@ -137,4 +137,4 @@ Phase 1 (the AR baselines) is on hold since 2026-09-30 (MASTERPLAN).
 
 ### [December 2026](experiments/2026-12.md)
 
-- 2026-12-01 (1) · New songs: a note on every beat; runs of nothing but chords (predictions)
+- 2026-12-01 (1) · New songs: a note on every beat; runs of nothing but chords (predictions, results)
