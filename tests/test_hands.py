@@ -68,3 +68,22 @@ def test_rows_of_three_are_kept_on_the_strongest_sounds():
     assert removed == 14 + 1
     assert len(grammar_violations(out)) == 0
     assert big_share(1.3) == 0 and 0.06 < big_share(3.0) < 0.07 and big_share(4.0) > 0.1
+
+
+def test_a_run_of_chords_follows_the_sound():
+    from src.models.hands import chord_runs, vary_chords
+    song = _song({r: (0, 1, 2) for r in range(0, 8 * 12, 12)})       # 3 3 3 3 3 3 3 3
+    song[3 * BAR, 0] = song[3 * BAR, 3] = TAP                        # a lone chord: no run
+    assert chord_runs(song, len(song)) == [list(range(0, 96, 12))]
+    strength = np.zeros(len(song))
+    strength[[0, 48]], strength[[24, 72]] = 9.0, 5.0                 # strong, middle, weak between
+    out = song.copy()
+    removed = vary_chords(out, len(out), strength)
+    assert (out != EMPTY).sum(1)[:96:12].tolist() == [3, 1, 2, 1, 3, 1, 2, 1]
+    assert removed == 4 * 2 + 2 * 1
+    assert (out[3 * BAR] != EMPTY).sum() == 2
+    assert len(grammar_violations(out)) == 0
+    held = _song({r: (0, 1) for r in range(0, 48, 12)})              # a long note's start stays
+    held[0, 0], held[1:5, 0], held[5, 0] = HOLD_START, HOLD_BODY, HOLD_END
+    vary_chords(held, len(held), np.arange(len(held), dtype=float))
+    assert held[0, 0] == HOLD_START and len(grammar_violations(held)) == 0

@@ -133,4 +133,8 @@ Phase 1 (the AR baselines) is on hold since 2026-09-30 (MASTERPLAN).
 - 2026-11-30 (1) · The quiet bars without the loud bias; 256 steps (predictions, results)
 - 2026-11-30 (2) · ps-v1 played: it goes on; a model that knows the song's structure (predictions, results)
 - 2026-11-30 (3) · ps-v2 drawn; ps-v1's empty stretches and chords (predictions, results)
-- 2026-11-30 (4) · ps-v2's reference follows the lane pass; a target SR over the music (predictions)
+- 2026-11-30 (4) · ps-v2's reference follows the lane pass; a target SR over the music (predictions, results)
+
+### [December 2026](experiments/2026-12.md)
+
+- 2026-12-01 (1) · New songs: a note on every beat; runs of nothing but chords (predictions)

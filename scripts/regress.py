@@ -22,7 +22,8 @@ only (no model). The rows, and the complaint each stands for:
     bars of 3+ onsets mostly off the beat, SR under 2 (11/27); onsets finer than the 1/4 grid
     onsets on a stem's onset: vocals, drums (11/28: follow the vocals)
     beats with a note on them, chord rows, rows of 3+ notes (11/30: a note on every beat, too
-        many 3- and 4-note chords, on new songs)
+        many 3- and 4-note chords, on new songs); rows in a run of 4+ and 8+ chords one
+        after another, a beat or less apart (11/30: a long stretch of nothing but chords)
     long notes: the head and the release on a sound (11/17, 11/29: no context)
     distinct one-beat patterns a 100 beats (11/29: monotonous)
 """
@@ -137,6 +138,13 @@ def measure(t: np.ndarray, s: Song, sr: float) -> dict[str, float]:
     pos = rows % D
     m["n_on"] = len(rows)
     m["n_chord"], m["n_chord3"] = int((cnt >= 2).sum()), int((cnt >= 3).sum())
+    run = np.ones(len(rows), dtype=int)          # the chord run a row is in, its length
+    start = 0
+    for i in range(1, len(rows) + 1):
+        if i == len(rows) or cnt[i] < 2 or cnt[i - 1] < 2 or gap[i - 1] > D:
+            run[start:i] = i - start if cnt[start] >= 2 else 0
+            start = i
+    m["n_run4"], m["n_run8"] = int((run >= 4).sum()), int((run >= 8).sum())
     m["n_beats"] = int((rows[-1] - rows[0]) // D + 1)
     m["n_beats_hit"] = len(set((rows[pos == 0] // D).tolist()))
     m["n_finer"] = int((~np.isin(pos, (0, 3, 6, 9, 4, 8))).sum())
@@ -180,6 +188,8 @@ POOLED = [("fast: one-hand chord -> the other hand's / 1,000", "n_swap", "n_fast
           ("beats with a note on them", "n_beats_hit", "n_beats", 1),
           ("chord rows", "n_chord", "n_on", 1),
           ("rows of 3+ notes", "n_chord3", "n_on", 1),
+          ("rows in a run of 4+ chords", "n_run4", "n_on", 1),
+          ("rows in a run of 8+ chords", "n_run8", "n_on", 1),
           ("SR < 2: bars of 3+ onsets mostly off the beat", "n_offbars", "n_bars3", 1),
           ("onsets on a vocal onset", "n_vocal", "n_stem_on", 1),
           ("onsets on a drum onset", "n_drum", "n_stem_on", 1),

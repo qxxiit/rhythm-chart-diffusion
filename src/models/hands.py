@@ -147,18 +147,63 @@ def thin_chords(song: np.ndarray, n_cells: int, strength: np.ndarray, share: flo
     big.sort(key=lambda r: -float(strength[r]) if r < len(strength) else 0.0)
     out = 0
     for r in big[keep:]:
-        while on[r].sum() > 2:
-            taps = [k for k in range(K) if song[r, k] == TAP]
-            if not taps:
-                break
+        out += _thin_row(song, on, r, 2, n_cells)
+    return out
 
-            def near(k: int) -> int:
-                lo, hi = max(r - 2 * D, 0), min(r + 2 * D + 1, n_cells)
-                d = [abs(q - r) for q in range(lo, hi) if q != r and on[q, k]]
-                return min(d) if d else 10 ** 6
 
-            k = min(taps, key=lambda k: (near(k), k))
-            song[r, k] = EMPTY
-            on[r, k] = False
-            out += 1
+def _thin_row(song: np.ndarray, on: np.ndarray, r: int, size: int, n_cells: int) -> int:
+    """Row r loses taps down to `size` notes (a long note's start stays): each time the tap
+    whose lane has the nearest onset before or after. Returns the taps taken out."""
+    out = 0
+    while on[r].sum() > size:
+        taps = [k for k in range(K) if song[r, k] == TAP]
+        if not taps:
+            break
+
+        def near(k: int) -> int:
+            lo, hi = max(r - 2 * D, 0), min(r + 2 * D + 1, n_cells)
+            d = [abs(q - r) for q in range(lo, hi) if q != r and on[q, k]]
+            return min(d) if d else 10 ** 6
+
+        k = min(taps, key=lambda k: (near(k), k))
+        song[r, k] = EMPTY
+        on[r, k] = False
+        out += 1
+    return out
+
+
+def chord_runs(song: np.ndarray, n_cells: int, min_len: int = 4, gap: int = D) -> list[list[int]]:
+    """Runs of min_len+ onset rows one after another, every one a chord (2+ notes), each `gap`
+    cells or less after the one before."""
+    on = _onsets(song[:n_cells])
+    rows = np.flatnonzero(on.any(axis=1))
+    runs, cur = [], []
+    for r in rows:
+        ok = on[r].sum() >= 2
+        if ok and cur and r - cur[-1] <= gap:
+            cur.append(int(r))
+            continue
+        if len(cur) >= min_len:
+            runs.append(cur)
+        cur = [int(r)] if ok else []
+    if len(cur) >= min_len:
+        runs.append(cur)
+    return runs
+
+
+def vary_chords(song: np.ndarray, n_cells: int, strength: np.ndarray, min_len: int = 4,
+                depth: float = 0.75) -> int:
+    """In a run of chords (chord_runs) the chord's size follows the sound: `depth` of its
+    rows change, the weakest first: two in three of them come down to one note, the others lose
+    one note (depth 0.75: 3 3 3 3 3 3 3 3 -> 3 1 2 1 3 1 2 1 when every other sound is weak). Taps
+    only, as thin_chords takes them. In place; returns the notes taken out. The user, 11/30: a
+    long stretch of nothing but chords is dull; put single notes in or vary the chord."""
+    on = _onsets(song[:n_cells])
+    out = 0
+    for run in chord_runs(song, n_cells, min_len):
+        order = sorted(run, key=lambda r: (float(strength[r]) if r < len(strength) else 0.0, r))
+        n = int(len(run) * depth)
+        for i, r in enumerate(order[:n]):
+            size = 1 if i < round(n * 2 / 3) else max(int(on[r].sum()) - 1, 1)
+            out += _thin_row(song, on, r, size, n_cells)
     return out
