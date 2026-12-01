@@ -139,4 +139,4 @@ Phase 1 (the AR baselines) is on hold since 2026-09-30 (MASTERPLAN).
 
 - 2026-12-01 (1) · New songs: a note on every beat; runs of nothing but chords (predictions, results)
 - 2026-12-01 (2) · New songs: the generator's own steps, or the songs (predictions, results)
-- 2026-12-02 (1) · The generator the same from run to run; a song's chord share from its sound (predictions)
+- 2026-12-02 (1) · The generator the same from run to run; a song's chord share from its sound (predictions, results)
