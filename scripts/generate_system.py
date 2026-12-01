@@ -40,6 +40,7 @@ no hold bias. Writes
 from __future__ import annotations
 
 import argparse
+import random
 import shutil
 import sys
 import tempfile
@@ -191,7 +192,9 @@ def song_input(audio: Path, samples: np.ndarray, tps, cell_offset: int, n_rows: 
     after them as data/cache/stems has them (scripts/stems.py: htdemucs on the file at its own
     rate, 16 bands a stem on the mix's frames, standardized over the song); for 165, the
     structure channels of its bars and the reference channels at zero (structure_input: the
-    sampler fills them as it draws). separate: stems.demucs_separator's (tests give a fake)."""
+    sampler fills them as it draws). separate: stems.demucs_separator's (tests give a fake). The
+    separation's random shift is seeded by the audio's length, so a song drawn again reads the
+    same stems (run_1153: the same song and seed, notes differing by up to 19% between runs)."""
     mel = model_input(samples, tps, cell_offset, n_rows)
     if n_mels <= N_MELS:
         return mel
@@ -202,6 +205,7 @@ def song_input(audio: Path, samples: np.ndarray, tps, cell_offset: int, n_rows: 
         print(f"separating the stems (htdemucs, {dev}) ...", flush=True)
         separate = stems.demucs_separator(dev)[0]
     d = decode_osu(audio)
+    random.seed(len(d.samples))      # demucs' apply_model (shifts=1) shifts by random.randint
     parts, rate = separate(d.samples, d.sample_rate)
     feats = stems.stem_features(parts, rate, len(log_mel(samples)))
     mean, std = song_stats(feats)
