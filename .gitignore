@@ -163,3 +163,6 @@ _archive/
 
 # songs the user brings (audio: not for the repository)
 /inputs/
+
+# what the Claude desktop app saves into the connected folder (not the project's)
+Claude outputs/

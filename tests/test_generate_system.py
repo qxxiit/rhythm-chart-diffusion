@@ -1,3 +1,4 @@
+import pytest
 import re
 from pathlib import Path
 
@@ -153,6 +154,8 @@ def test_the_quiet_bars_of_a_part_in_another_tempo_get_no_notes():
 
 
 def test_a_new_songs_input_for_a_model_with_stems_and_structure(tmp_path):
+    pytest.importorskip("av")          # decodes an audio file (CI has no PyAV)
+    pytest.importorskip("soundfile")
     import numpy as np
     from src.data.audio import SAMPLE_RATE, resample
     from src.data.chart_parser import Chart, Note

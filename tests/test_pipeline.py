@@ -353,36 +353,37 @@ def test_chart_stats_end_to_end(data: Path, tmp_path: Path) -> None:
                           str(tmp_path / "judge5" / "p5"), "--select-k", "2"]) == 0
     with open(next((tmp_path / "cs5").glob("eval_*_sel2p5*")) / "per_song.csv", newline="") as f:
         assert all(float(r["select_windows"]) >= 1 for r in csv.DictReader(f))
-    from scripts import generate_system                      # the system on a new song's .osz
-    import zipfile
-    folder = next((data / "raw").glob("100 *"))
-    osz = tmp_path / "new song.osz"
-    with zipfile.ZipFile(osz, "w") as zf:
-        for name in ("v0.osu", "audio.mp3"):
-            zf.write(folder / name, name)
-    gen = ["--ckpt", str(tmp_path / "cs5" / "best.pt"), "--judge", str(tmp_path / "judge5" / "p5"),
-           "--stats-csv", str(more_csv), "--steps", "4", "--device", "cpu"]
-    out = tmp_path / "gen_system"
-    assert generate_system.main([*gen, "--osz", str(osz), "--sr", "2", "3", "--out", str(out)]) == 0
-    from src.data.chart_parser import _kv, _split_sections   # named by the set's artist - title
-    meta = _kv(_split_sections((folder / "v0.osu").read_text(encoding="utf-8-sig"))["Metadata"])
-    stem = generate_system.safe(f"{meta['Artist']} - {meta['Title']}")
-    names = zipfile.ZipFile(out / f"{stem}.osz").namelist()
-    assert "audio.mp3" in names and sorted(n for n in names if n.endswith(".osu")) == [
-        f"{stem} [AI 2].osu", f"{stem} [AI 3].osu"]
-    text = (out / f"{stem} [AI 2].osu").read_text()
-    assert "Version:AI 2" in text and "Mode: 3" in text
-    bare = tmp_path / "gen_bare"                         # a bare audio file: one tempo, given
-    assert generate_system.main([*gen, "--audio", str(folder / "audio.mp3"), "--bpm", "150",
-                                 "--offset", "100", "--sr", "2", "--out", str(bare)]) == 0
-    (start, beat), = generate_system.red_lines(bare / "audio [AI 2].osu")  # 60000/150, on 100
-    assert abs(beat - 400) < 1e-6 and abs((start - 100) / 400 - round((start - 100) / 400)) < 1e-6
-    guessed = tmp_path / "gen_guessed"                   # or guessed from the audio
-    assert generate_system.main([*gen, "--audio", str(folder / "audio.mp3"), "--sr", "2",
-                                 "--out", str(guessed)]) == 0
-    assert (guessed / "audio.osz").exists()
-    assert generate_system.main([*gen, "--osz", str(osz), "--max-ln", "-1", "--sr", "2",
-                                 "--out", str(out)]) == 2                    # no such chart
+    if can_write_mp3():                       # the set's audio is there (CI has no lame)
+        from scripts import generate_system                      # the system on a new song's .osz
+        import zipfile
+        folder = next((data / "raw").glob("100 *"))
+        osz = tmp_path / "new song.osz"
+        with zipfile.ZipFile(osz, "w") as zf:
+            for name in ("v0.osu", "audio.mp3"):
+                zf.write(folder / name, name)
+        gen = ["--ckpt", str(tmp_path / "cs5" / "best.pt"), "--judge", str(tmp_path / "judge5" / "p5"),
+               "--stats-csv", str(more_csv), "--steps", "4", "--device", "cpu"]
+        out = tmp_path / "gen_system"
+        assert generate_system.main([*gen, "--osz", str(osz), "--sr", "2", "3", "--out", str(out)]) == 0
+        from src.data.chart_parser import _kv, _split_sections   # named by the set's artist - title
+        meta = _kv(_split_sections((folder / "v0.osu").read_text(encoding="utf-8-sig"))["Metadata"])
+        stem = generate_system.safe(f"{meta['Artist']} - {meta['Title']}")
+        names = zipfile.ZipFile(out / f"{stem}.osz").namelist()
+        assert "audio.mp3" in names and sorted(n for n in names if n.endswith(".osu")) == [
+            f"{stem} [AI 2].osu", f"{stem} [AI 3].osu"]
+        text = (out / f"{stem} [AI 2].osu").read_text()
+        assert "Version:AI 2" in text and "Mode: 3" in text
+        bare = tmp_path / "gen_bare"                         # a bare audio file: one tempo, given
+        assert generate_system.main([*gen, "--audio", str(folder / "audio.mp3"), "--bpm", "150",
+                                     "--offset", "100", "--sr", "2", "--out", str(bare)]) == 0
+        (start, beat), = generate_system.red_lines(bare / "audio [AI 2].osu")  # 60000/150, on 100
+        assert abs(beat - 400) < 1e-6 and abs((start - 100) / 400 - round((start - 100) / 400)) < 1e-6
+        guessed = tmp_path / "gen_guessed"                   # or guessed from the audio
+        assert generate_system.main([*gen, "--audio", str(folder / "audio.mp3"), "--sr", "2",
+                                     "--out", str(guessed)]) == 0
+        assert (guessed / "audio.osz").exists()
+        assert generate_system.main([*gen, "--osz", str(osz), "--max-ln", "-1", "--sr", "2",
+                                     "--out", str(out)]) == 2                    # no such chart
     oracle_run = next((tmp_path / "cs").glob("eval_*_st-oracle"))
     with open(oracle_run / "per_song.csv", newline="") as f:      # bar kinds, both charts
         row = next(csv.DictReader(f))

@@ -5,6 +5,7 @@ import json
 import wave
 
 import numpy as np
+import pytest
 
 from scripts import stems
 from src.data.audio import SAMPLE_RATE, decode_osu, resample
@@ -23,6 +24,8 @@ def _wav(path, x, sr):
 
 def _cache(tmp_path, n_audio=3):
     """A raw folder of short wavs, their logmel sidecars and index, a manifest."""
+    pytest.importorskip("av")          # the cache is built from audio files (CI has no PyAV)
+    pytest.importorskip("soundfile")
     raw, cache = tmp_path / "raw", tmp_path / "cache"
     (cache / "logmel").mkdir(parents=True)
     splits = ["train", "val", "test"]
