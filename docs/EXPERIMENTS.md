@@ -141,3 +141,4 @@ Phase 1 (the AR baselines) is on hold since 2026-09-30 (MASTERPLAN).
 - 2026-12-01 (2) · New songs: the generator's own steps, or the songs (predictions, results)
 - 2026-12-02 (1) · The generator the same from run to run; a song's chord share from its sound (predictions, results)
 - 2026-12-08 (1) · The freeze: the test table and the playtest pack with ps-v1's system (predictions, results)
+- 2026-12-11 (1) · The main playtest: 8-song packs, answers on a 0-10 scale, one song swapped by a rule
