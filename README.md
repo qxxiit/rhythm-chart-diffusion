@@ -12,38 +12,49 @@
 
 Rhythm game charts (note placement data) are normally authored by hand, taking hours to tens of hours per song. This project develops an automatic chart generation system: given an audio file (mp3/wav), the model produces a playable osu!mania 4K chart.
 
-Existing learning-based approaches generate charts token by token (autoregressive), which makes it hard to keep a whole song consistent and offers little control over difficulty or style. We use **discrete diffusion** instead: the note grid of a window is generated as a whole by masked denoising, conditioned on the audio, the target star rating (SR) and the chart's style, and then refined by passes that act on the whole song.
+Existing learning-based approaches generate charts token by token (autoregressive) or in a continuous space that is rounded afterwards. We use **masked discrete diffusion** instead: the note grid of an 8-bar window starts fully masked and is filled in over 128 steps, conditioned on the audio (the mix and four separated stems), the target star rating (SR), the tempo and the chart's style. Each window is drawn several times and a judge keeps one draw; passes then act on the whole song.
 
-The question the project is judged by: **can a player tell our chart from the human chart of the same song and difficulty?** (`docs/EVALUATION.md`). Since the team meeting of Sep 30 the generator comes first; the autoregressive baseline (Yi et al., ISMIR 2023) is on hold. See [`MASTERPLAN.md`](MASTERPLAN.md) for the plan.
+The question the project is judged by: **can a player tell our chart from the human chart of the same song and difficulty?** ([`docs/EVALUATION.md`](docs/EVALUATION.md)). So far the answer is yes: the frozen system is still told apart (below). The autoregressive baseline (Yi et al., ISMIR 2023) was planned and not run, the generator coming first since Sep 30, so nothing here says that diffusion beats autoregression. A write-up of the whole project: [`docs/paper/paper.pdf`](docs/paper/paper.pdf) (draft; the same text as [`paper.md`](docs/paper/paper.md)); [`MASTERPLAN.md`](MASTERPLAN.md) has the plan and what became of it.
 
-## Status (Nov 2026)
+## Status (Dec 2026)
 
 | Phase | Status |
 |---|---|
 | Phase 0 — Setup & data pipeline | ✅ Complete (Aug 2026) |
-| Phase 1 — Problem formulation & baseline | ✅ Formulation, tokenizer, split, audio pipeline, evaluation; the AR baseline on hold (Sep 30) |
-| Phase 2 — Discrete diffusion | ✅ D-32 denoiser (6.9M parameters); full-v4 (the chart's style as inputs) is the system's model |
-| Phase 3 — Ablation | 🟡 Sampler, passes, judges and the stems (htdemucs) tried run by run: [`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md) |
-| Phase 4 — User study | 🟡 Pilot playtest Nov 14; the main blind playtest (about 20 players x 20 test songs) Nov 30 – Dec 6, after the freeze on Nov 29 |
-| Phase 5 — Paper | ⚪ Not started |
+| Phase 1 — Problem formulation & baseline | ✅ Formulation, tokenizer, split, audio pipeline, evaluation; the AR baseline not run (on hold since Sep 30) |
+| Phase 2 — Discrete diffusion | ✅ D-32 denoiser (6.95M parameters); ps-v1 (the mix and four stems as audio, six chart stats as inputs) is the frozen system's model |
+| Phase 3 — Ablation | ✅ Sampler, passes, judges and inputs tried run by run, each prediction written before its result: [`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md). Not run: training without the SR or the tempo, sampling without the grammar |
+| Phase 4 — User study | 🟡 System frozen Dec 9; the main blind playtest (30 players, 8 test songs each) Dec 12 – 14 |
+| Phase 5 — Paper | 🟡 Draft: [`docs/paper/paper.pdf`](docs/paper/paper.pdf); the final report is due Jan 5, 2027 |
 
 ### How close it is
 
-Judges (classifier two-sample tests, `scripts/judge.py`) learn to tell the system's charts from the human charts of the same songs; an AUC of 0.5 means they cannot. On the first 120 val songs, 8 bars at a time, judges from full-v4's trunk:
+Judges (classifier two-sample tests, `scripts/judge.py`) learn to tell a system's charts from the human charts of the same songs, 8 bars at a time; an AUC of 0.5 means they cannot. On the test split (281 songs, the judges trained on all of them, 95% intervals over songs):
 
-| | full view | rhythm view (lanes hidden) |
+| | full view | taps view (long notes as taps) |
 |---|---|---|
-| full-v4 alone (one draw a window; no choice, biases or passes) | 0.885 | 0.767 |
-| the system | 0.743 [0.692, 0.787] | 0.603 [0.541, 0.660] |
+| full-v4 alone (one draw a window; no choice, no passes) | 0.922 | 0.876 |
+| + every window chosen among 4 draws | 0.855 | 0.777 |
+| + the passes: the system of Nov 23 | 0.863 [0.839, 0.884] | 0.776 [0.744, 0.807] |
+| **the frozen system (ps-v1, Dec 9)** | 0.866 [0.845, 0.884] | 0.786 [0.759, 0.812] |
+| the frozen system, by judges from its own trunk | 0.891 [0.874, 0.908] | 0.827 [0.806, 0.848] |
 
-A sharper judge, from the trunk of the model that also hears the stems, reads the system at 0.833: the charts are not yet indistinguishable. What playing them showed (empty stretches, blurred patterns, short long notes over busy parts) and what was done about each is in the log.
+The charts are not yet indistinguishable. How to read the table (EXPERIMENTS 2026-11-22 to 2026-12-08):
+
+- Choosing among draws is the one stage the judges credit (-0.067). The passes move the diagnostics (sections that come back, long notes) and not the judges.
+- A judge's AUC grows with the songs it learned from (0.731 with 60 songs, 0.863 with 281), and a judge favours the model its trunk came from (ps-v1's judges read the Nov 23 system at 0.911). Runs are compared at equal sizes and by both trunks.
+- The judges see rhythm, note placement, chords and long notes and are weak on lane patterns, so those are decided by playing. ps-v1 replaced full-v4 by blind play, against the diagnostics.
+
+What is still wrong on test: fast jacks (0.467 of the jacks against the human charts' 0.245), onset rows on positions no other chart of the song uses (0.138 against 0.051), a long empty stretch in 9.6% of the songs, lanes out of balance in 3.2% of the charts (human 0.7%). The test split was read twice (Nov 23 and Dec 9); nothing was chosen on it in between.
+
+The main blind playtest: 16 test songs, 8 a player, one chart a song (the human one or the system's, the player not told which), answered from 0 (surely the model's) to 10 (surely a human's). Its result will stand here.
 
 ### The system
 
-`sh scripts/system.sh test 0` makes the system's charts for a split's songs (DECISIONS through 2026-11-20):
+`CKPT=outputs/ps-v1/best.pt DRAWX="--hold-bias 0" CHORDS="--chord-cap 2" sh scripts/system.sh test 0` makes the frozen system's charts for a split's songs (DECISIONS 2026-12-08; without the three settings it is the system of Nov 23, full-v4's):
 
-1. **Draw.** full-v4, each window drawn four times; a judge that sees the long notes (`sel_holds`) keeps the draw it finds most human. Cosine schedule (128 steps), the lanes decided row by row and refined twice, quiet bars thinned, fewer note starts where nothing in the music starts, a slight push towards long notes.
-2. **Passes on the whole song.** Rhythms carried over and sections that come back copied, bars that sound alike aligned, chords on the strong sounds, long notes up to the human chart's share, rests and holes, light bars in Easy and Normal, jacks untangled, the chord cap in Easy, no long empty stretch, in songs whose human chart is mostly taps a short long note repeated in its lane in a busy part made a tap, bars that repeat an earlier bar's rhythm mirrored as often as in the human charts, and long notes let go as the next note comes.
+1. **Draw.** ps-v1, each window drawn four times; a judge that sees the long notes (`sel_holds`) keeps the draw it finds most human. Cosine schedule (128 steps), the lanes decided row by row and refined twice, quiet bars thinned, fewer note starts where nothing in the music starts.
+2. **Passes on the whole song.** Rhythms carried over and sections that come back copied, bars that sound alike aligned, long notes up to the human chart's share, rests and holes, light bars in Easy and Normal, jacks untangled, the chord cap in Easy, no long empty stretch, in songs whose human chart is mostly taps a short long note repeated in its lane in a busy part made a tap, bars that repeat an earlier bar's rhythm mirrored as often as in the human charts, and long notes let go as the next note comes.
 
 The choosing judge is trained first on a plain cosine draw of the val songs (`python scripts/judge.py --ckpt outputs/full-v4/best.pt --ai <the draw> --view holds --sr human --epochs 2 --save-models --name sel_holds`; `outputs/` is not in git). The run scripts of every experiment are in [`experiments/runs/`](experiments/runs/) with a one-line outcome each.
 
@@ -120,32 +131,38 @@ chart.notes       # [Note(time_ms, lane, end_ms), ...]  end_ms set for hold note
 python scripts/build_manifest.py        # data/manifest.csv: cache key, split by song, SR
 python scripts/preprocess_data.py       # token cache
 python scripts/preprocess_data.py --mel # log-Mel per audio file (see docs/ARCHITECTURE.md)
-python scripts/build_chart_stats.py     # data/chart_stats.csv: long-note share, jack and trill rate per chart
-python scripts/train.py --steps 60000 --val-every 2000 --row-mask 0.5 \
-    --chart-stats data/chart_stats.csv --run full-v4     # ~3.5 h on an M-series MacBook (MPS)
-python scripts/stems.py                 # optional: htdemucs stems per audio file (train.py --stems)
+python scripts/stems.py                 # htdemucs's 4 stems per audio file (about 20 h for the whole set)
+python scripts/build_chart_stats.py --more --out data/chart_stats_v2.csv
+                                        # six stats per chart: long-note share and length, jack, trill
+                                        # and stair rates, chord share
+python scripts/train.py --stems --chart-stats data/chart_stats_v2.csv \
+    --stats-names hold_share,move_jack,move_trill,move_stair,hold_beats,chord_share \
+    --row-mask 0.5 --steps 60000 --lr 3e-4 --warmup 1000 --val-every 2000 --run ps-v1
+                                        # ~3.5 h on an M-series MacBook (MPS)
 
-python scripts/evaluate.py --ckpt outputs/full-v4/best.pt --per-song --n 0   # F1, SR error, patterns
-python scripts/judge.py --ckpt outputs/full-v4/best.pt --ai <eval dir>      # the C2ST judge
+python scripts/evaluate.py --ckpt outputs/ps-v1/best.pt --per-song --n 0    # F1, SR error, patterns
+python scripts/judge.py --ckpt outputs/ps-v1/best.pt --ai <eval dir>        # the C2ST judge
 python scripts/diag_judge.py <eval dir> ...                                 # the diagnostics judge
-sh scripts/system.sh val 120            # the system on 120 val songs (see above)
+python scripts/regress.py <base eval dir> <candidate eval dir> --out sheet.md   # the regression sheet
+sh scripts/system.sh val 120            # the system on 120 val songs (the frozen one's settings: above)
 python scripts/playtest_pack.py --single --from-run <eval dir> ...          # a blind playtest pack
 ```
 
-Every option of `evaluate.py` (the passes on saved charts with `--from-charts`, the views and judges) is listed in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). The cache layout is in `src/data/cache.py`. Not implemented: the AR baselines (on hold).
+full-v4, the model of the Nov 23 system, is the same recipe without the stems and with three stats: `build_chart_stats.py` and `train.py --row-mask 0.5 --chart-stats data/chart_stats.csv --steps 60000 --val-every 2000 --run full-v4`. Every option of `evaluate.py` (the passes on saved charts with `--from-charts`, the views and judges) is listed in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). The cache layout is in `src/data/cache.py`. Not implemented: the AR baselines (on hold).
 
 ### Make a chart for your own song
 
 ```bash
-python scripts/generate.py --ckpt outputs/full-v4/best.pt --audio "song.mp3" --sr 3.5 \
-    --stats ln=0 --lane-guidance 2 --schedule cosine --lane-temp 1 --hold-bias 0.2
-                                        # a tap chart (ln=0.4: a long-note chart; the audio
-                                        # does not say which a song gets, so choose)
-python scripts/generate.py --audio "song.mp3" --bpm 174 --offset 1234 --sr 2 3.5 5
-python scripts/generate.py --audio "song.mp3" --timing timed.osu --sr 3.5   # red lines of an .osu
+python scripts/generate_system.py --ckpt outputs/ps-v1/best.pt --audio "song.mp3" --sr 2.5 3.5 4.5
+                                        # the tempo guessed from the audio (printed: check it)
+python scripts/generate_system.py --ckpt outputs/ps-v1/best.pt --audio "song.mp3" --bpm 174 --offset 1234
+python scripts/generate_system.py --ckpt outputs/ps-v1/best.pt --audio "song.mp3" --timing timed.osu
+                                        # the red lines of an .osu timed in the osu! editor
+python scripts/generate_system.py --ckpt outputs/ps-v1/best.pt --osz "set.osz"
+                                        # a beatmap set's audio and red lines (its charts are not used)
 ```
 
-Writes one 4K difficulty per star rating and an `.osz` under `outputs/generated/`; open it with osu! (lazer: double-click). `generate.py` runs the draw and the passes of the system except the judge's choice among draws and the passes added after Nov 14 (those run on saved charts, `evaluate.py --from-charts`); without `--ckpt` it uses full-v1 and the October settings. The tempo estimate assumes one constant tempo: for songs whose tempo changes, time the song in the osu! editor and pass `--timing`.
+Writes one 4K difficulty per star rating and an `.osz` under `outputs/generated_system/`; open it with osu! (lazer: double-click). This is the frozen system on a new song: each window chosen among 4 draws by the judge, then the passes. A new song has no human chart, so its chart stats are a train chart's of about that SR (long notes at most 0.3 of the onsets, `--max-ln`), the near-silent lead-in and fade-out get no notes, a section that comes back takes the chart of its first time, and from SR 3 streams of chords swap hands. It needs the checkpoint, the choosing judge (`outputs/judge/sel_holds`), `data/chart_stats_v2.csv` and demucs for the stems. The same song, seed and flags give the same chart. The tempo estimate assumes one constant tempo: for songs whose tempo changes, time the song in the osu! editor and pass `--timing`. `scripts/generate.py` is the October path (one draw a window, no judge), where the long-note share is asked for directly (`--stats ln=0.4`).
 
 ## Repository Structure
 
@@ -160,8 +177,9 @@ scripts/              # entry points; scripts/system.sh is the system
 experiments/runs/     # the run script of every experiment, with an index
 docs/                 # architecture, data format, evaluation, decisions
 docs/experiments/     # the experiment log, one file a month (index: docs/EXPERIMENTS.md)
+docs/paper/           # the paper draft: paper.md and paper.pdf (sh docs/paper/build.sh)
 notebooks/            # exploration and chart visualization
-paper/                # drafts and reading notes
+paper/                # reading notes (the paper draft is in docs/paper/)
 tests/
 data/, outputs/       # not in git: the dataset (rebuilt by the pipeline) and every run
 ```

@@ -3,7 +3,24 @@
 **Project**: Audio-Conditioned Discrete Diffusion for Rhythm Game Chart Generation
 **Program**: POSTECH UGRP 2026 (research track)
 **Team**: 문정현 (lead), 지현우, 표영복 · **Mentor**: 김원화 교수님 (POSTECH CSE)
-**Last updated**: 2026-10-02 (lane patterns: sampler first; §2)
+**Last updated**: 2026-12-12 (the system frozen Dec 9; §0 and §2. §3 - §8 are the plan as written in August - October)
+
+---
+
+## 0. Where it stands (Dec 12, 2026)
+
+The system is frozen (Dec 9, DECISIONS 2026-12-08): the ps-v1 model, every window chosen among four draws by a judge, then the passes. On the 281 test songs a judge still tells its charts from the human ones (AUC 0.866; 0.5 would be chance). The main blind playtest runs Dec 12 - 14; the final report is due Jan 5, 2027 and the poster Jan 12.
+
+What became of the four contributions targeted in §1:
+
+| Targeted | Outcome |
+|---|---|
+| 1. Discrete diffusion for audio-conditioned chart generation | Done: masked diffusion on a 1/12-beat token grid, osu!mania 4K, trained and run on one MacBook; any audio file to a playable .osz |
+| 2. Comparison with a reproduced autoregressive baseline | Not done. On hold since Sep 30 (generator first) and never run; no claim against autoregression is made |
+| 3. A measurable definition of structural consistency | Replaced. rho and pattern clarity reached the human level while a player still found the generated chart in 33 of 33 pairs, so the criterion became whether a chart can be told apart at all: blind play first, a judge second, metrics as diagnostics (docs/EVALUATION.md, Nov 5) |
+| 4. Multi-key (4-8K) in one model | Out of scope: only 4K data was collected |
+
+Not planned in August and done: the judge and its checks (what it sees, how its score depends on its training), choosing among draws by a judge, the passes that mask a part of the chart and ask the model again, the chart's style and the separated stems as inputs, a generator for new songs.
 
 ---
 
@@ -40,10 +57,14 @@ We ask whether **discrete diffusion** — generating the entire note sequence at
 | Problem formulation & math | ✅ Design doc §1–3 and derivations (Sep 24) |
 | Split, SR labels, filter | ✅ Split by song, local SR labels, 18,191 charts kept (Sep 26) |
 | Audio pipeline | ✅ Decoded at osu!'s 0 ms, log-Mel per audio file, alignment checked on 2,000 songs (Sep 29) |
-| Baseline model | ⏸ On hold (AR-4 / AR-32), generator first (Sep 30) |
-| Diffusion model | 🟡 D-32 on the full training set (full-v1, val CE 0.072, Sep 29); sampler random T = 128, then a left-to-right lane pass and two refinement sweeps: pattern clarity at the human level (Oct 3). Bar copies bring whole-bar repetition to the human rate (Oct 4). Blind pairs playtest: 16/16 human charts found (Oct 4). The largest gap now: the AI does not choose a style per song (long-note amount, jacks, trills follow the human chart at 0.12 / 0.01 / 0.00, with half the spread over songs; Oct 5) → full-v4 with the chart's own long-note share, jack and trill rate as inputs (Oct 5). full-v2 (genre, mapper) and full-v3 (row masks) did not move the patterns |
-| Generator | 🟡 Any audio file → playable .osz (`scripts/generate.py`, timing given or estimated; long-note share, jacks and trills chosen with full-v4: `--stats`); blind playtest packs (`scripts/playtest_pack.py`, in pairs from Oct 3) |
-| Compute | 🟡 MacBook (MPS, ~86-91 chunks/s; full-v1 60k steps in ~3 h, 27.8 GB log-Mel cache); lab GPU expected ~October |
+| Baseline model | ⏸ Not run (AR-4 / AR-32 designed; on hold since Sep 30) |
+| Diffusion model | ✅ D-32; the frozen system's model is ps-v1 (the mix and four htdemucs stems as audio, six chart stats as inputs, 6.95M parameters, val CE 0.0730). Earlier: full-v1 (Sep 29), full-v4 (chart stats, Oct 6; the system of Nov 23), stems-v2, pat-v2 and ps-v2 tried and not taken (docs/EXPERIMENTS.md, Models) |
+| Sampler and system | ✅ Random order, T = 128, cosine schedule, hold grammar; lanes chosen again after sampling; every window chosen among 4 draws by a judge; 14 passes on the whole song (`scripts/system.sh`) |
+| Evaluation | ✅ One question (can the chart be told from the human one), blind play first, the judge second, a regression sheet of diagnostics that only warns (docs/EVALUATION.md). Test split read twice: Nov 23 (0.863) and Dec 9 (0.866) |
+| Generator | ✅ Any audio file → playable .osz with the frozen system (`scripts/generate_system.py`; timing given or estimated; the same seed gives the same chart) |
+| User study | 🟡 October pairs: the generated chart taken for human in 0 of 33 (one player). Main blind playtest Dec 12 - 14: 30 players, 8 test songs each, one chart a song |
+| Paper | 🟡 Draft in `docs/paper/` (paper.md, paper.pdf); final report due Jan 5, 2027 |
+| Compute | ✅ One MacBook (MPS) throughout: a model in ~3.5 h, a judge in ~35 min, the system on 120 songs in ~1.5 h. The lab GPU was not used |
 
 ---
 
@@ -121,6 +142,15 @@ Mini-paper (8–10 pages), code and checkpoint release, workshop submission cons
 | Nov | Ablations complete, user study |
 | Dec | Draft complete |
 | Jan 2027 | Submission |
+| — | *What happened after August:* |
+| Sep 29 | First model on the full training set (full-v1) |
+| Sep 30 | Priority changed: the generator first, the AR baseline on hold |
+| Oct 4 - 12 | Blind pairs: 0 of 33 generated charts taken for human |
+| Nov 5 | Midterm meeting; the evaluation charter (one question) |
+| Nov 23 | System fixed with full-v4; the test split read for the first time |
+| Dec 9 | Freeze with ps-v1; the test split read a second time |
+| Dec 12 - 14 | Main blind playtest |
+| Jan 5, 2027 | Final report and research video due; poster Jan 12 |
 
 ---
 

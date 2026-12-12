@@ -60,11 +60,17 @@ audio (.mp3)                      chart (.osu)
 - ✅ **`audio.py`**: decodes audio so that sample 0 is where osu! puts 0 ms. mp3 files are decoded without the decoder's own gapless trim and then trimmed by the rule osu!'s BASS follows (read from the LAME / Xing / VBRI tag); checked sample-exact against BASS 2.4.17 on synthetic files, and on real files with `scripts/check_decoder.py --bass`.
 - ✅ **`mel.py`**: fixed-hop log-Mel (22,050 Hz, n_fft 512, hop 128, 80 Slaney bands, log(x + 1e-6), frame k centred on sample 128k), one file per audio file in `data/cache/logmel/`, read on each chart's grid at `BeatGrid.frame_times` (4 frames per token cell) and standardized per song and band. `FakeMelStore` serves the plumbing-only mel with `--fake-mel`.
 
+- ✅ **`chartstats.py`**: a chart's style as inputs: long-note share, jack and trill rates (full-v4), and the stair rate, the long notes' length and the chord share (ps-v1), in 8 quantile buckets with a null bucket (`scripts/build_chart_stats.py [--more]`).
+- ✅ **`structure_input.py`**: a song's structure per bar and the chart of a section's first time as extra audio channels (ps-v2, not taken; `scripts/structure_cache.py`).
+
 > Data acquisition currently lives in `scripts/` rather than `src/data/`, since each stage is a standalone batch job with its own resume state. Reusable pieces (API client, parser) are in `src/data/`.
 
 ### `src/models/`
-- ✅ **`diffusion.py`**: D-32 denoiser (Conv1D audio encoder, 6 blocks of self-attention + cross-attention + FFN, SR and tempo embeddings, ~6.87M parameters), the absorbing forward process and the continuous-time loss. Design doc §4.7-4.10; deliberate differences are listed in the module docstring.
+- ✅ **`diffusion.py`**: D-32 denoiser (Conv1D audio encoder, 6 blocks of self-attention + cross-attention + FFN, SR and tempo embeddings, ~6.87M parameters; with the stems as audio and six chart stats as inputs 6.95M: ps-v1, the frozen system's model), the absorbing forward process and the continuous-time loss. Design doc §4.7-4.10; deliberate differences are listed in the module docstring.
 - ✅ **`sampler.py`**: reverse process with grammar-constrained unmasking (random, confidence, or noisy order: confidence ranked with annealed Gumbel noise, MaskGIT's choice temperature) and song generation by continuation or independent chunks (§4.8). Default: random order, T = 128 (DECISIONS 2026-09-29). Also `order="block"` (beats left to right, semi-autoregressive), `steps=0` (one cell per forward pass: no two cells drawn from one prediction), `spread` (cells that open together come from different beats) and `empty_bias` (fewer or more notes). `forward_lanes` (generate_song `lanes="forward"`) chooses the lanes of every tap row once more, left to right, with the lanes before it as chosen and the later lanes hidden but the later empty rows visible; `refine_lanes` (`refine=`) re-chooses them afterwards with the whole rest of the chart visible. Both keep rhythm, chord sizes and holds. `clean_holds` (on by default) turns holds that are short for the target SR into taps and moves releases back from the next press in their lane, by rules taken from human charts (`HOLD_RULES`, `docs/_stats/hold_stats.csv`); `hold_bias` sets how readily holds start (-inf: none).
+- ✅ **`judge.py`**: the judge (a classifier two-sample test): the denoiser as trunk on the clean window, a linear score per row, the window's logit their mean; `view_tokens` shows every chart with part of it taken away alike (taps, rhythm, holds). `scripts/judge.py` trains and scores it, 5 folds by song.
+- ✅ **`select.py`**: a judge choosing among draws: every window drawn k times and the draw the song's held-out fold judge finds most human kept (`evaluate.py --select-judge J --select-k 4`). The judge that chooses is never the one that scores.
+- ✅ **`hands.py`**: passes for new songs, no model: runs of split chords swap hands, the loudest bars take a few more notes, 3- and 4-note chords on weak sounds thinned (`generate_system.py --hands`).
 - ⏸ **`transformer.py`**: AR-4 / AR-32 baselines (Yi et al. setting): on hold, generator first (DECISIONS 2026-09-30).
 
 ### Training (`scripts/train.py`) ✅
@@ -247,6 +253,16 @@ python scripts/train.py --init C --stems ...   # ✅ C's weights and config, its
                                        #    widened to the stems' 144 channels with zero
                                        #    weights (diffusion.widen_audio); a model reads its
                                        #    first config.n_mels channels (mel.open_mel stems=)
+python scripts/regress.py BASE_RUN [CANDIDATE_RUN ...] --out sheet.md
+                                       # ✅ the regression sheet: every complaint from play as a
+                                       #    row against the human charts; a candidate flagged
+                                       #    where it is further from them than the base (a warning)
+python scripts/playtest_swap.py list|build ...
+                                       # ✅ the main playtest's pack: a song out when either of its
+                                       #    charts has a lane imbalance over 1.5, the nearest in SR
+                                       #    in; packs of 8 songs (prints nothing of the key)
+python scripts/trim_quiet.py SET.osz   # ✅ a generated set's notes in the near-silent lead-in and
+                                       #    fade-out taken out (generate_system.py does it itself)
 python scripts/stems.py [--shard K/N] [--limit N]
                                        # ✅ htdemucs's 4 stems of every cached audio file as a
                                        #    16-band log-Mel each on the mel cache's frames
