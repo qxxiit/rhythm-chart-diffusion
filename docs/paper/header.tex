@@ -1,0 +1,5 @@
+% Layout for paper.pdf (build.sh): figures a little under the text width, short tables kept on one page.
+\usepackage{etoolbox,needspace}
+\BeforeBeginEnvironment{longtable}{\needspace{10\baselineskip}}
+\makeatletter\def\maxwidth{0.9\linewidth}\makeatother
+\widowpenalty=10000 \clubpenalty=10000
